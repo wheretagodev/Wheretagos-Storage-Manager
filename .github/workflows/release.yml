@@ -35,18 +35,7 @@ jobs:
       - run: cargo test --workspace
       # This machine runs as administrator, which is the case that once failed.
       - name: A copy closed as administrator opens again
-        run: |
-          $exe = "$PWD\target\release\storage-manager.exe"
-          $admin = Start-Process $exe --hidden -PassThru
-          Start-Sleep 15
-          $admin.Refresh()
-          if ($admin.HasExited -or $admin.MainWindowHandle -ne 0) { throw "It should run without a window." }
-          runas /trustlevel:0x20000 "`"$exe`""
-          for ($i = 0; $i -lt 20 -and $admin.MainWindowHandle -eq 0; $i++) { Start-Sleep 1; $admin.Refresh() }
-          $copies = @(Get-Process storage-manager).Count
-          "window $($admin.MainWindowHandle), copies $copies"
-          if ($admin.MainWindowHandle -eq 0 -or $copies -ne 1) { throw "It did not show up again." }
-          Stop-Process $admin
+        run: app/scripts/reopen.ps1 "$PWD\target\release\storage-manager.exe"
       - name: Publish
         shell: bash
         env:
