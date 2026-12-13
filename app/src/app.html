@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="icon" href="%sveltekit.assets%/favicon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Wheretago's Storage Manager</title>
+    <script>
+      // Theme before first paint, so it never flashes in the wrong colours. Night is the default (see prefs.svelte.ts).
+      try {
+        const p = JSON.parse(localStorage.getItem("prefs") || "{}");
+        const t = p.darkFirst ? p.theme : "dark";
+        const light = t === "light" || (t === "system" && matchMedia("(prefers-color-scheme: light)").matches);
+        document.documentElement.dataset.theme = light ? "light" : "dark";
+      } catch {}
+    </script>
+    %sveltekit.head%
+  </head>
+  <body data-sveltekit-preload-data="hover">
+    <div style="display: contents">%sveltekit.body%</div>
+  </body>
+</html>

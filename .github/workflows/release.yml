@@ -1,0 +1,32 @@
+name: Release
+# Push a tag like v0.2.0 to build the installer and publish it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+        working-directory: app
+      - run: npm run tauri build
+        working-directory: app
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp target/release/bundle/nsis/*-setup.exe Wheretagos-Storage-Manager-Setup.exe
+          sha256sum Wheretagos-Storage-Manager-Setup.exe | tee SHA256.txt
+          gh release create "$GITHUB_REF_NAME" Wheretagos-Storage-Manager-Setup.exe SHA256.txt --title "$GITHUB_REF_NAME" --generate-notes

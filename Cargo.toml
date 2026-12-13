@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "app/src-tauri"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
+
+# Scans are slow in an unoptimized build; optimize dependencies even in dev.
+[profile.dev.package."*"]
+opt-level = 2
