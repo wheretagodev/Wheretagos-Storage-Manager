@@ -6,7 +6,9 @@ mod grown;
 mod icons;
 mod keep;
 mod ram;
+mod single;
 mod tools;
+mod update;
 mod watch;
 
 use serde::Serialize;
@@ -195,9 +197,7 @@ fn relaunch_as_admin(app: AppHandle) -> Result<(), String> {
     #[cfg(windows)]
     {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        // Let go of the one-copy lock, or the new copy would hand over to this one and close.
-        tauri_plugin_single_instance::destroy(&app);
-        shell_open("runas", exe.as_os_str(), "")?;
+        shell_open("runas", exe.as_os_str(), single::REPLACE)?;
         app.exit(0);
         Ok(())
     }
@@ -667,6 +667,14 @@ pub(crate) fn journal(app: &AppHandle) -> Result<PathBuf, String> {
 /// One run or undo at a time: a second click waits and then finds the work done.
 pub(crate) static MOVING: Mutex<()> = Mutex::new(());
 
+/// Nothing is being read, moved or copied; nothing can start moving while the answer is held.
+pub(crate) fn idle(app: &AppHandle) -> Option<[std::sync::MutexGuard<'static, ()>; 2]> {
+    let held = [MOVING.try_lock().ok()?, cloud::COPYING.try_lock().ok()?];
+    let s = app.state::<AppState>();
+    let s = s.0.lock().unwrap();
+    (!s.running && !s.dupes_running && !s.move_running).then_some(held)
+}
+
 /// Moves the chosen files of the last plan (by index) and journals the run.
 #[tauri::command]
 async fn sort_run(picked: Vec<usize>, label: String, app: AppHandle, state: State<'_, AppState>) -> Result<Run, String> {
@@ -749,19 +757,20 @@ pub fn run() {
     if std::env::args().nth(1).as_deref() == Some("--peek") {
         return ai::peek_here();
     }
+    let Some(only) = single::claim(r"Local\com.wheretago.storagemanager-show", &std::env::args().collect::<Vec<_>>()) else { return };
     tauri::Builder::default()
         // First: opening the app again shows the copy already running (often in the tray).
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| watch::show(app)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .manage(AppState::default())
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
             app.manage(watch::load(&handle));
             app.manage(keep::load(&handle));
             watch::setup(&handle)?;
+            single::listen(only, &handle);
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("icon", |ctx, req, responder| {
@@ -782,6 +791,8 @@ pub fn run() {
             keep::pick_folder,
             is_dir,
             relaunch_as_admin,
+            update::update_ready,
+            update::update_now,
             suggestions,
             recycle,
             uninstall,

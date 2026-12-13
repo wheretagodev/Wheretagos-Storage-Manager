@@ -1,18 +1,25 @@
 name: Release
-# Push a tag like v0.2.0 to build the installer and publish it.
+# Every push to main that changes the app is tested, built and published. Installed copies update
+# themselves to it, so only push there what people may get.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: ["app/**", "crates/**", "Cargo.*", ".github/workflows/release.yml"]
 
 permissions:
   contents: write
 
+concurrency: release
+
 jobs:
   installer:
     runs-on: windows-latest
+    env:
+      VERSION: 0.3.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -20,8 +27,26 @@ jobs:
           cache-dependency-path: app/package-lock.json
       - run: npm ci
         working-directory: app
-      - run: npm run tauri build
+      - run: npm run check
         working-directory: app
+      - run: npm run tauri build -- --config "{\"version\":\"$VERSION\"}"
+        shell: bash
+        working-directory: app
+      - run: cargo test --workspace
+      # This machine runs as administrator, which is the case that once failed.
+      - name: A copy closed as administrator opens again
+        run: |
+          $exe = "$PWD\target\release\storage-manager.exe"
+          $admin = Start-Process $exe --hidden -PassThru
+          Start-Sleep 15
+          $admin.Refresh()
+          if ($admin.HasExited -or $admin.MainWindowHandle -ne 0) { throw "It should run without a window." }
+          runas /trustlevel:0x20000 "`"$exe`""
+          for ($i = 0; $i -lt 20 -and $admin.MainWindowHandle -eq 0; $i++) { Start-Sleep 1; $admin.Refresh() }
+          $copies = @(Get-Process storage-manager).Count
+          "window $($admin.MainWindowHandle), copies $copies"
+          if ($admin.MainWindowHandle -eq 0 -or $copies -ne 1) { throw "It did not show up again." }
+          Stop-Process $admin
       - name: Publish
         shell: bash
         env:
@@ -29,4 +54,4 @@ jobs:
         run: |
           cp target/release/bundle/nsis/*-setup.exe Wheretagos-Storage-Manager-Setup.exe
           sha256sum Wheretagos-Storage-Manager-Setup.exe | tee SHA256.txt
-          gh release create "$GITHUB_REF_NAME" Wheretagos-Storage-Manager-Setup.exe SHA256.txt --title "$GITHUB_REF_NAME" --generate-notes
+          gh release create "v$VERSION" Wheretagos-Storage-Manager-Setup.exe SHA256.txt --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes

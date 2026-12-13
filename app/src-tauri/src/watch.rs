@@ -30,13 +30,15 @@ pub struct Settings {
     pub flat: bool,
     /// Where each kind of file goes, when the user chose a place: see `sort_dest`.
     pub dests: HashMap<String, String>,
+    /// New versions are installed by themselves.
+    pub updates: bool,
     /// The folder everything else is sorted into, once the user chose it: see `root`.
     pub root: Option<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { alert_share: 0.1, alert_gb: 10, alerts: true, tray: true, autostart: false, autosort: false, autosort_since: 0, flat: false, dests: HashMap::new(), root: None }
+        Settings { alert_share: 0.1, alert_gb: 10, alerts: true, tray: true, autostart: false, autosort: false, autosort_since: 0, flat: false, dests: HashMap::new(), updates: true, root: None }
     }
 }
 
@@ -138,6 +140,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
 
     let handle = app.clone();
     std::thread::spawn(move || crate::cloud::watch(&handle));
+    let handle = app.clone();
+    std::thread::spawn(move || crate::update::watch(&handle));
     let handle = app.clone();
     std::thread::spawn(move || {
         loop {

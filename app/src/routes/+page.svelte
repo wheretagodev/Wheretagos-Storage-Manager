@@ -23,6 +23,7 @@
   import SettingsDialog from "$lib/SettingsDialog.svelte";
   import { prefs, t, toggleFull } from "$lib/prefs.svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { listen } from "@tauri-apps/api/event";
 
   const win = getCurrentWindow();
   /** Without Windows' title bar the header moves the window. */
@@ -49,6 +50,8 @@
   let byKey = $state(false);
   let notice = $state("");
   let settingsOpen = $state(false);
+  /** A newer version, downloaded. */
+  let update = $state("");
   /** Bumped per finished scan, so the Clean up and Sort views reload. */
   let scans = $state(0);
   let folder = $state("");
@@ -61,7 +64,13 @@
     api.status().then((s) => (status = s));
     api.cloud().then((c) => (clouds = c.clouds));
     loadKeep().catch((e) => (error = String(e)));
-    return () => clearInterval(timer);
+    const news = () => api.updateReady().then((v) => (update = v ?? ""), () => {});
+    news();
+    const off = listen("update", news).catch(() => () => {});
+    return () => {
+      clearInterval(timer);
+      off.then((f) => f());
+    };
   });
 
   // ---- Back and forward: mouse side buttons, Alt + arrows ----
@@ -316,6 +325,7 @@
       <span data-tauri-drag-region={frameless}>Wheretago's <strong>Storage Manager</strong></span>
     </div>
     <div class="mode">
+      {#if update}<button class="primary" title={t("Version {v}. The app closes and opens again.", { v: update })} onclick={() => api.updateNow().catch((e) => (error = t(String(e))))}>{t("Update now")}</button>{/if}
       {#if status?.admin}
         <span class="chip on">{t("Fast scan on")}</span>
       {:else if status}

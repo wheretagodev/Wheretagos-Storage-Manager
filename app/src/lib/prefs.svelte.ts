@@ -25,6 +25,8 @@ interface Prefs {
   gamingPicked: boolean;
   /** Saved since night became the default theme. Older saves held "system" without anyone choosing it. */
   darkFirst: boolean;
+  /** Saved since the language follows Windows. Older saves held "en" without anyone choosing it. */
+  langFirst: boolean;
   /** Size of the user's cloud plans in GB, for when it can't be found out. */
   cloudPlan: Partial<Record<Cloud["provider"], number>>;
 }
@@ -33,6 +35,7 @@ function saved(): Partial<Prefs> {
   try {
     const p = JSON.parse(localStorage.getItem("prefs") ?? "{}");
     if (!p.darkFirst) delete p.theme;
+    if (!p.langFirst && p.lang === "en") delete p.lang;
     return p;
   } catch {
     return {};
@@ -40,7 +43,7 @@ function saved(): Partial<Prefs> {
 }
 
 /** UI preferences, kept in localStorage. Read them anywhere; templates update on change. */
-export const prefs = $state<Prefs>({ theme: "dark", lang: "en", staleMonths: 6, unusedOnly: true, paths: false, cloud: "google", cloudPlan: {}, gamingPicked: false, smart: 0, frame: "normal", ...saved(), darkFirst: true });
+export const prefs = $state<Prefs>({ theme: "dark", lang: navigator.language.toLowerCase().startsWith("es") ? "es" : "en", staleMonths: 6, unusedOnly: true, paths: false, cloud: "google", cloudPlan: {}, gamingPicked: false, smart: 0, frame: "normal", ...saved(), darkFirst: true, langFirst: true });
 
 export function savePrefs() {
   localStorage.setItem("prefs", JSON.stringify(prefs));

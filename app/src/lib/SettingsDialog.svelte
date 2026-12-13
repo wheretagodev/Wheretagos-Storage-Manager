@@ -156,6 +156,10 @@
         <input type="checkbox" bind:checked={s.autostart} onchange={save} />
         <span>{t("Start with Windows (in the tray)")}</span>
       </label>
+      <label class="field check" title={t("Asks GitHub for the newest version. Nothing about you or your files is sent.")}>
+        <input type="checkbox" bind:checked={s.updates} onchange={save} />
+        <span>{t("Update by itself")}</span>
+      </label>
     </section>
   {/if}
   {#if error}<p class="msg err">{error}</p>{/if}

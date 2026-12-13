@@ -158,3 +158,9 @@ Goal: less to read. Decided with the user.
 3. Borderless window and F11 full screen; the header then moves the window.
 4. One installer, per user, without questions: `installer.nsh` makes Tauri's NSIS installer passive, and it updates what is there. The MSI is gone. Unsigned: a certificate costs money every year.
 5. Public on GitHub. A tag `v*` builds and publishes the installer.
+
+## Seventh round (2026-12-12): the first tester
+1. Closed as administrator, the app could not be opened again: Windows drops window messages from a normal program to an elevated one. A named event replaces the single-instance plugin, and the workflow checks it on every release.
+2. Icons on the home cards and clearer shortcuts; Tidy up says what moves, from where and to where.
+3. The installer asks about the desktop shortcut on a first install.
+4. Every push to `main` that changes the app is tested, built and published as `0.3.<run number>`; installed copies update themselves from it (`update.rs`).

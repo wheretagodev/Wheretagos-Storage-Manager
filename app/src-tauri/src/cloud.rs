@@ -11,6 +11,8 @@ use wsm_core::quota::{self, Quota};
 
 /// Guards `uploads.json`.
 static FILE: Mutex<()> = Mutex::new(());
+/// One copy at a time.
+pub(crate) static COPYING: Mutex<()> = Mutex::new(());
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -109,8 +111,7 @@ pub async fn cloud_upload(path: String, root: String, app: AppHandle, state: Tau
             id
         })?;
         std::thread::spawn(move || {
-            static ONE: Mutex<()> = Mutex::new(()); // one copy at a time
-            let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+            let _one = COPYING.lock().unwrap_or_else(|e| e.into_inner());
             let placed = cloud::place(&from, &target);
             let _ = change(&app, |list| {
                 let Some(u) = list.iter_mut().find(|u| u.id == id) else { return };

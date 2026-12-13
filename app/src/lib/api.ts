@@ -258,6 +258,7 @@ export interface Settings {
   tray: boolean;
   autostart: boolean;
   autosort: boolean;
+  updates: boolean;
   flat: boolean;
 }
 
@@ -277,6 +278,9 @@ export const api = {
   /** The one folder everything is sorted into, and whether the user chose it. */
   sortRoot: () => invoke<{ folder: string; chosen: boolean }>("sort_root"),
   sortRootSet: (folder: string) => invoke<void>("sort_root_set", { folder }),
+  /** The version that is downloaded and waits to be installed. */
+  updateReady: () => invoke<string | null>("update_ready"),
+  updateNow: () => invoke<void>("update_now"),
   sortDest: (kind: string, folder: string | null) => invoke<void>("sort_dest", { kind, folder }),
   grown: (since: number | null) => invoke<Growth>("grown", { since }),
   aiReady: (language: string, deep: boolean) => invoke<AiReady>("ai_ready", { language, deep }),

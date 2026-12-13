@@ -135,9 +135,12 @@
     said.sort = undefined;
     ask = root.chosen ? "kinds" : "where";
   }
+  const mixed = (m: Move[]) => m.some(onDesktop) && !m.every(onDesktop);
+  /** A question comes before anything moves. */
+  const asks = (m: Move[]) => mixed(m) || m.some((x) => YEAR.test(folderOf(x.to)));
   /** The next question that matters for what was picked; after the last one it runs. */
   function next(from: Question) {
-    if (from === "kinds" && wanted.some(onDesktop) && !wanted.every(onDesktop)) return (ask = "desk");
+    if (from === "kinds" && mixed(wanted)) return (ask = "desk");
     if (from !== "years" && wanted.some((m) => (desk || !onDesktop(m)) && YEAR.test(folderOf(m.to)))) return (ask = "years");
     tidyUp(false);
   }
@@ -176,12 +179,23 @@
 
   const MORE = [
     ["ai", "Sort with AI", "M11 3.500l1.900 5.600 5.600 1.900-5.600 1.900L11 18.500l-1.900-5.600L3.500 11l5.600-1.900ZM18.500 16v5M16 18.500h5"],
-    ["grew", "What grew", "M4 18l6-6 4 4 6-8M15 8h5v5"],
-    ["suggest", "Unused apps", "M5 7h14M9 7V4.500h6V7M7 7l1 13h8l1-13M10.500 11v5M13.500 11v5"],
-    ["dupes", "Double files", "M8 8h12v12H8ZM4 16V4h12"],
-    ["names", "Gather homework", "M3 6h6l2 2.500h10V19H3ZM8 13.500h8"],
+    ["grew", "What grew", "M4 20V4M4 20h16M8 16l4-5 3 2.500 5-7M16 6.500h4v4"],
+    ["suggest", "Unused apps", "M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM17 13.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7ZM17 15.500V17l1 .800"],
+    ["dupes", "Double files", "M8 8h7l4 4v9H8ZM15 8v4h4M5 16V3h8"],
+    ["names", "Gather homework", "M12 4 2 9l10 5 10-5ZM6 11v5c3.500 3 8.500 3 12 0v-5M22 9v6"],
   ] as const;
+
+  const CARD_ICON = {
+    cache: "M14 3l-3.500 8M7.500 10l7 3M7.500 10C6 14 4.500 16 2.500 17.500c3 2.500 6 3.500 9 3.500 1.500-2 2.500-5 3-8M7 17.500l-1.500 2M11 18l-1 2.500M18.500 12v4M16.500 14h4M19.500 5v3M18 6.500h3",
+    smart: "M4 6l1.500 1.500L8 5M4 12l1.500 1.500L8 11M11 6h9M11 12h3M4 18h4M15.500 12.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7ZM18 18.500l3 3",
+    ram: "M3 7h18v9H3ZM7 10v3M11 10v3M15 10v3M5.500 16v3M9 16v3M12 16v3M15 16v3M18.500 16v3",
+    tidy: "M12 2v6M9.500 5.500 12 8l2.500-2.500M3 9.500h5l2 2h11V21H3ZM5 2.500h3v4H5ZM16 2.500h3v4h-3Z",
+  };
 </script>
+
+{#snippet icon(d: string)}
+  <svg class="ico" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path {d} fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+{/snippet}
 
 {#snippet note(c: Card)}
   {#if said[c]}<p class="said" class:bad={said[c]!.bad} role="status">{said[c]!.text}</p>{/if}
@@ -207,36 +221,38 @@
 
   <section class="cards">
     <article>
-      <h2>{t("Clear cache")}{#if spots.length}<button class="plain" onclick={() => (open = "clean")}>{t("What goes?")}</button>{/if}</h2>
+      <h2>{@render icon(CARD_ICON.cache)}{t("Clear cache")}</h2>
       <p class="figure num">{junk ? bytes(trash) : "…"}</p>
       <p>{t("Clears up space without deleting any important file.")}</p>
       {@render note("clean")}
       <div class="do">
         <button class="primary big" disabled={!trash || !!busy} onclick={clean}>{busy === "clean" ? t("Clearing…") : !junk ? t("Looking…") : trash ? t("Clear cache") : t("All clean")}</button>
+        {#if spots.length}<button class="plain" onclick={() => (open = "clean")}>{t("What goes?")}</button>{/if}
       </div>
     </article>
 
     <article>
-      <h2>{t("Smart clean")}</h2>
+      <h2>{@render icon(CARD_ICON.smart)}{t("Smart clean")}</h2>
       {#if estimate}<p class="figure num"><small class="to">{t("about")}</small>{bytes(estimate)}</p>{:else}<p class="figure"><svg viewBox="0 0 24 24" width="36" height="36" aria-hidden="true"><path d="M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13ZM15.500 15.500 21 21M8 10.500h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg></p>{/if}
       <p>{t("Shows you what else can go, one step at a time. You decide.")}</p>
       <div class="do"><button class="primary big" onclick={() => go("deep")}>{t("Start")}</button></div>
     </article>
 
     <article>
-      <h2>{t("Free up RAM")}<button class="plain" onclick={() => go("ram")}>{t("Gaming mode")}</button></h2>
+      <h2>{@render icon(CARD_ICON.ram)}{t("Free up RAM")}</h2>
       <p class="figure num">{ram ? `${Math.round((1 - ram.available / ram.total) * 100)}%` : "…"}<small>{t("in use")}</small></p>
       <p>{t("Makes your PC faster by closing apps you are not using.")}</p>
       {@render note("ram")}
       <div class="do">
         <button class="primary big" disabled={!running.length || !!busy} onclick={() => (open = "ram")}>{busy === "ram" ? t("Closing…") : !ram ? t("Looking…") : t("Free up {size}", { size: bytes(back) })}</button>
+        <button class="plain" onclick={() => go("ram")}>{t("Gaming mode")}</button>
       </div>
     </article>
 
     <article>
-      <h2>{t("Tidy up files")}{#if settings?.autosort}<span class="auto">{t("automatic")}</span>{/if}</h2>
+      <h2>{@render icon(CARD_ICON.tidy)}{t("Tidy up files")}{#if settings?.autosort}<span class="auto">{t("automatic")}</span>{/if}</h2>
       <p class="figure num">{loose ? count(all.length) : "…"}<small>{t("loose files")}</small></p>
-      <p>{t("Photos with photos, PDFs with PDFs. You can undo it.")}</p>
+      <p>{t("Puts loose files from Downloads and the Desktop into folders: PDFs, Photos…")}</p>
       {@render note("sort")}
       <div class="do">
         <button class="primary big" disabled={!all.length || !!busy} onclick={startTidy}>
@@ -282,12 +298,13 @@
     }}
   />
 {:else if ask === "kinds"}
-  <Ask title={t("What should I tidy?")} onclose={() => ask === "kinds" && (ask = null)}>
-    <p class="root"><span>{t("Goes to")}<strong>{root.folder}</strong></span><button class="change" onclick={() => (ask = "where")}>{t("Change")}</button></p>
+  <Ask title={t("Put these files in folders?")} onclose={() => ask === "kinds" && (ask = null)}>
+    <p>{t("They move out of Downloads and the Desktop. Nothing is deleted, and you can undo it.")}</p>
+    <p class="root"><span>{t("Into folders in")}<strong>{root.folder}</strong></span><button class="change" onclick={() => (ask = "where")}>{t("Change")}</button></p>
     <ul>
       {#each kinds as k (k.id)}
-        <li title={k.folder}>
-          <label><input type="checkbox" checked={!not.has(k.id)} onchange={(e) => (not = withKeys(not, [k.id], !e.currentTarget.checked))} /><Icon src={pathIcon(k.files[0].from)} size={22} /><span>{t(k.label)} <em class="num">{count(k.files.length)}</em><small>→ {k.folder.startsWith(root.folder + "\\") ? nameIn(root.folder) + k.folder.slice(root.folder.length) : k.folder}</small></span></label>
+        <li title={k.files.map((m) => nameIn(m.from)).slice(0, 15).join("\n")}>
+          <label><input type="checkbox" checked={!not.has(k.id)} onchange={(e) => (not = withKeys(not, [k.id], !e.currentTarget.checked))} /><Icon src={pathIcon(k.files[0].from)} size={22} /><span>{t(k.label)} <em class="num">{count(k.files.length)}</em><small>{nameIn(k.files[0].from)}{k.files.length > 1 ? " " + t("and {n} more", { n: count(k.files.length - 1) }) : ""}</small><small>→ {k.folder.startsWith(root.folder + "\\") ? nameIn(root.folder) + k.folder.slice(root.folder.length) : k.folder}</small></span></label>
           {#if k.chosen}<button class="plain" onclick={() => sendTo(k.id, false)}>{t("Usual folder")}</button>{/if}
           <button class="change" onclick={() => sendTo(k.id, true)}>{t("Change")}</button>
         </li>
@@ -295,7 +312,7 @@
     </ul>
     {#if wrong}<p class="said bad" role="alert">{wrong}</p>{/if}
     <label class="keep"><input type="checkbox" checked={!!settings?.autosort} onchange={(e) => setAuto(e.currentTarget.checked)} />{t("From now on, sort new downloads automatically")}</label>
-    <button class="primary big" disabled={!wanted.length} onclick={() => next("kinds")}>{t("Next")}</button>
+    <button class="primary big" disabled={!wanted.length} onclick={() => next("kinds")}>{asks(wanted) ? t("Next") : t("Move {n} files", { n: count(wanted.length) })}</button>
   </Ask>
 {:else if ask === "desk"}
   <Ask title={t("Tidy the Desktop too?")} onclose={() => ask === "desk" && (ask = null)}>
@@ -339,7 +356,6 @@
   }
   h2 {
     display: flex;
-    justify-content: space-between;
     align-items: center;
     min-height: 20px;
     margin: 0;
@@ -414,6 +430,18 @@
     border: 1px solid var(--line);
     border-radius: 14px;
   }
+  .ico {
+    flex: none;
+    box-sizing: content-box;
+    padding: 7px;
+    margin-right: 10px;
+    border-radius: 9px;
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  h2 .auto {
+    margin-left: auto;
+  }
   .figure {
     font-size: 36px;
     line-height: 1;
@@ -430,7 +458,9 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px;
+    align-content: flex-start;
+    gap: 8px 12px;
+    min-height: 68px;
     margin-top: auto;
   }
   .plain {

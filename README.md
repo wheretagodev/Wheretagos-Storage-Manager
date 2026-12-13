@@ -5,7 +5,7 @@ A local, open-source disk space manager for Windows. It treats every installed g
 ![The first page](docs/screenshots/1-home.jpg)
 
 ## Install
-**[Download the installer](https://github.com/wheretagodev/Wheretagos-Storage-Manager/releases/latest/download/Wheretagos-Storage-Manager-Setup.exe)** (about 3 MB, Windows 10 and 11, 64-bit) and double-click it. It asks nothing, needs no administrator, and opens the app when it is done. To update, run a newer one: it closes the app and replaces it, and your settings stay.
+**[Download the installer](https://github.com/wheretagodev/Wheretagos-Storage-Manager/releases/latest/download/Wheretagos-Storage-Manager-Setup.exe)** (about 3 MB, Windows 10 and 11, 64-bit) and double-click it. It asks one thing (a desktop shortcut or not), needs no administrator, and opens the app when it is done. After that the app updates itself: it asks GitHub for a newer version every few hours and installs it while its window is closed, or when you press *Update now*. You can switch that off in Settings.
 
 The installer is not signed, so Windows may show "Windows protected your PC". *More info*, then *Run anyway*, starts it. If you would rather not, [build it yourself](#build-from-source).
 
@@ -45,9 +45,9 @@ The files and apps in these pictures are made up. See [PLAN.md](PLAN.md) for the
 - **Minigame** while a drive is scanned: WASD, the arrows or a held right click to move, hold to shoot, powerups and tougher enemies. It has nothing to do with the scan or your files.
 - Normal, borderless or full screen window (F11).
 - Tray icon, low-space alerts, start with Windows.
-- Night (default) and light themes, English and Spanish.
+- Night (default) and light themes, English and Spanish (it starts in the language of Windows).
 
-Nothing inside an app's folder, Windows, Program Files or AppData (except the listed caches) is ever offered for deletion or moving. Everything runs locally. Only an AI sort you ask for sends anything: the names of the loose files, and their first lines if you choose Deep.
+Nothing inside an app's folder, Windows, Program Files or AppData (except the listed caches) is ever offered for deletion or moving. Everything runs locally, apart from the check for updates, which sends nothing about you or your files. Only an AI sort you ask for sends anything: the names of the loose files, and their first lines if you choose Deep.
 
 ## Build from source
 Requirements: Rust (MSVC toolchain), Node.js 20+, Visual Studio C++ Build Tools.
