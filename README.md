@@ -2,11 +2,7 @@
 
 A local, open-source disk space manager for Windows. It treats every installed game and app as **one item**, so you see what really uses your space.
 
-[![Watch the one-minute video](docs/showcase.jpg)](https://cdn.jsdelivr.net/gh/wheretagodev/Wheretagos-Storage-Manager@main/docs/showcase.mp4)
-
-**[▶ Watch the one-minute video](https://cdn.jsdelivr.net/gh/wheretagodev/Wheretagos-Storage-Manager@main/docs/showcase.mp4)** (with sound)
-
-![The first page](docs/screenshots/1-home.jpg)
+https://github.com/user-attachments/assets/82dd3fd1-f6c1-430a-8716-515b41372ef9
 
 ## Install
 **[Download the installer](https://github.com/wheretagodev/Wheretagos-Storage-Manager/releases/latest/download/Wheretagos-Storage-Manager-Setup.exe)** (about 3 MB, Windows 10 and 11, 64-bit) and double-click it. It asks one thing (a desktop shortcut or not), needs no administrator, and opens the app when it is done. After that the app updates itself: it asks GitHub for a newer version every few hours and installs it while its window is closed, or when you press *Update now*. You can switch that off in Settings.
