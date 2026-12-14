@@ -2,9 +2,9 @@
 
 A local, open-source disk space manager for Windows. It treats every installed game and app as **one item**, so you see what really uses your space.
 
-[![Watch the one-minute video](docs/showcase.jpg)](https://github.com/wheretagodev/Wheretagos-Storage-Manager/blob/main/docs/showcase.mp4)
+[![Watch the one-minute video](docs/showcase.jpg)](https://cdn.jsdelivr.net/gh/wheretagodev/Wheretagos-Storage-Manager@main/docs/showcase.mp4)
 
-**[▶ Watch the one-minute video](https://github.com/wheretagodev/Wheretagos-Storage-Manager/blob/main/docs/showcase.mp4)** (with sound)
+**[▶ Watch the one-minute video](https://cdn.jsdelivr.net/gh/wheretagodev/Wheretagos-Storage-Manager@main/docs/showcase.mp4)** (with sound)
 
 ![The first page](docs/screenshots/1-home.jpg)
 
