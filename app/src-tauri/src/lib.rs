@@ -5,6 +5,8 @@ mod cloud;
 mod grown;
 mod icons;
 mod keep;
+mod learn;
+mod preview;
 mod ram;
 mod single;
 mod tools;
@@ -34,6 +36,10 @@ pub(crate) struct Inner {
     started: Option<Instant>,
     elapsed_ms: u64,
     path: String,
+    /// When the result shown was read.
+    read_at: Option<Instant>,
+    /// The last read of each drive.
+    drives: HashMap<String, Arc<Look>>,
     /// Last suggestions shown: only these may be recycled or uninstalled.
     suggestions: Vec<Suggestion>,
     /// Last autosort plan shown: runs pick from it by index.
@@ -71,7 +77,7 @@ pub(crate) fn is_cloud_drive(d: &sysinfo::Disk) -> bool {
     d.name() == "Google Drive"
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_drives() -> Result<Vec<Drive>, String> {
     let disks = sysinfo::Disks::new_with_refreshed_list().map_err(|e| e.to_string())?;
     let mut v: Vec<Drive> = disks
@@ -90,32 +96,102 @@ fn list_drives() -> Result<Vec<Drive>, String> {
     Ok(v)
 }
 
-#[tauri::command]
-fn start_scan(path: String, app: AppHandle, state: State<AppState>) -> Result<(), String> {
+/// One read of a folder or drive, kept so every page that needs it uses the same one.
+struct Look {
+    result: Arc<ScanResult>,
+    progress: Arc<Progress>,
+    elapsed_ms: u64,
+    at: Instant,
+}
+
+/// Older reads of a drive are done again when a page asks for that drive.
+const FRESH: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+
+/// Whole drives are kept; single folders are quick to read again.
+fn is_drive(path: &Path) -> bool {
+    path.parent().is_none()
+}
+
+fn recent(app: &AppHandle, root: &Path) -> Option<Arc<Look>> {
+    app.state::<AppState>().0.lock().unwrap().drives.get(&owners::path_key(root)).filter(|l| l.at.elapsed() < FRESH).cloned()
+}
+
+/// Reads `root`, or hands out the last read of that drive unless `fresh`. None when cancelled.
+fn look(app: &AppHandle, root: &Path, progress: &Arc<Progress>, fresh: bool) -> Option<Arc<Look>> {
+    // Two pages asking for drives: the second waits and finds the first one's read.
+    static READING: Mutex<()> = Mutex::new(());
+    let _one = is_drive(root).then(|| READING.lock().unwrap_or_else(|e| e.into_inner()));
+    if let Some(l) = (!fresh).then(|| recent(app, root)).flatten() {
+        return Some(l);
+    }
+    if progress.cancel.load(Relaxed) {
+        return None;
+    }
+    let at = Instant::now();
+    let result = scan::scan(root, owners::detect(), progress);
+    if progress.cancel.load(Relaxed) {
+        return None;
+    }
+    grown::remember(app, &result);
+    let l = Arc::new(Look { result: Arc::new(result), progress: progress.clone(), elapsed_ms: at.elapsed().as_millis() as u64, at: Instant::now() });
+    if is_drive(root) {
+        let state = app.state::<AppState>();
+        let mut s = state.0.lock().unwrap();
+        s.plans.remove("");
+        let old = s.drives.insert(owners::path_key(root), l.clone());
+        drop(s);
+        drop(old); // a million files: not while others wait for the lock
+    }
+    Some(l)
+}
+
+impl Inner {
+    fn show(&mut self, l: &Look) {
+        self.running = false;
+        self.progress = l.progress.clone();
+        self.elapsed_ms = l.elapsed_ms;
+        self.read_at = Some(l.at);
+        self.result = Some(l.result.clone());
+    }
+}
+
+/// `fresh`: read the disk again even when this drive was read before.
+#[tauri::command(async)]
+fn start_scan(path: String, fresh: bool, app: AppHandle, state: State<AppState>) -> Result<(), String> {
     let root = PathBuf::from(&path);
     if !root.is_dir() {
         return Err(format!("{path} is not a folder."));
     }
+    let known = (!fresh).then(|| recent(&app, &root)).flatten();
     let mut s = state.0.lock().unwrap();
     if s.running {
         return Err("A scan is already running.".into());
     }
+    if let (Some(l), Some(r)) = (&known, &s.result) {
+        if Arc::ptr_eq(&l.result, r) {
+            return Ok(());
+        }
+    }
     let progress = Arc::new(Progress::default());
-    // A new scan resets everything that came from the old one.
-    *s = Inner { progress: progress.clone(), running: true, started: Some(Instant::now()), path, ..Default::default() };
+    // Everything that came from the result shown goes with it; what was read of the drives stays.
+    let next = Inner { progress: progress.clone(), running: true, started: Some(Instant::now()), path, plans: std::mem::take(&mut s.plans), drives: std::mem::take(&mut s.drives), ..Default::default() };
+    let old = std::mem::replace(&mut *s, next);
+    if let Some(l) = &known {
+        s.show(l);
+    }
     drop(s);
+    drop(old);
+    if known.is_some() {
+        return Ok(());
+    }
 
     std::thread::spawn(move || {
-        let result = scan::scan(&root, owners::detect(), &progress);
-        if !progress.cancel.load(Relaxed) {
-            grown::remember(&app, &result);
-        }
+        let found = look(&app, &root, &progress, fresh);
         let state = app.state::<AppState>();
         let mut s = state.0.lock().unwrap();
         s.running = false;
-        s.elapsed_ms = s.started.map_or(0, |t| t.elapsed().as_millis() as u64);
-        if !progress.cancel.load(Relaxed) {
-            s.result = Some(Arc::new(result));
+        if let Some(l) = found {
+            s.show(&l);
         }
     });
     Ok(())
@@ -136,6 +212,8 @@ struct Status {
     skipped: u64,
     elapsed_ms: u64,
     has_result: bool,
+    /// Minutes since the result shown was read.
+    age: u64,
     /// How the last finished scan read the disk.
     method: Option<Method>,
     /// Running elevated: the fast MFT scan is available.
@@ -156,6 +234,7 @@ fn scan_status(state: State<AppState>) -> Status {
         skipped: p.skipped.load(Relaxed),
         elapsed_ms: if s.running { s.started.map_or(0, |t| t.elapsed().as_millis() as u64) } else { s.elapsed_ms },
         has_result: s.result.is_some(),
+        age: s.read_at.map_or(0, |t| t.elapsed().as_secs() / 60),
         method: s.result.as_ref().map(|r| r.method),
         admin: is_admin(),
         fallback: s.result.as_ref().and_then(|r| r.fallback.clone()),
@@ -267,7 +346,7 @@ struct View {
 }
 
 /// The node reached by following child indexes from the scan root, two levels deep.
-#[tauri::command]
+#[tauri::command(async)]
 fn view(path: Vec<u32>, state: State<AppState>) -> Result<View, String> {
     let r = result(&state)?;
     let mut n = &r.root;
@@ -297,7 +376,7 @@ struct OwnerRow<'a> {
 }
 
 /// Every app and game found in the scan with its install and data sizes, largest first.
-#[tauri::command]
+#[tauri::command(async)]
 fn owner_list(state: State<AppState>) -> Result<serde_json::Value, String> {
     fn collect<'a>(n: &'a Node, path: &mut Vec<u32>, rows: &mut BTreeMap<u32, OwnerRow<'a>>) {
         if let Kind::Owner(i) | Kind::Data(i) = n.kind {
@@ -358,6 +437,29 @@ struct KindItem<'a> {
     owner: Option<&'a Owner>,
 }
 
+impl<'a> KindItem<'a> {
+    fn new(r: &'a ScanResult, n: &'a Node, path: String, at: Vec<u32>, size: u64) -> Self {
+        let owner = match n.kind {
+            Kind::Owner(o) | Kind::Data(o) => r.owners.get(o as usize),
+            _ => None,
+        };
+        KindItem { name: &n.name, path, at, size, files: n.files, modified: n.modified, kind: n.kind, owner }
+    }
+}
+
+/// How many things in the last scan have `query` in their name, and the best ones.
+#[tauri::command]
+async fn find_files(query: String, app: AppHandle) -> Result<serde_json::Value, String> {
+    let r = result(&app.state())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (count, hits) = wsm_core::find::find(&r, &query, 200);
+        let items: Vec<_> = hits.into_iter().map(|h| KindItem::new(&r, h.node, h.path, h.at, h.node.size)).collect();
+        serde_json::json!({ "count": count, "items": items })
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// The scan by kind (games, apps, photos...) instead of by folder.
 #[tauri::command]
 async fn by_kind(app: AppHandle) -> Result<serde_json::Value, String> {
@@ -372,19 +474,7 @@ async fn by_kind(app: AppHandle) -> Result<serde_json::Value, String> {
                 items: items
                     .into_iter()
                     .take(200)
-                    .map(|i| KindItem {
-                        name: &i.node.name,
-                        path: i.path,
-                        at: i.at,
-                        size: i.size,
-                        files: i.node.files,
-                        modified: i.node.modified,
-                        kind: i.node.kind,
-                        owner: match i.node.kind {
-                            Kind::Owner(o) | Kind::Data(o) => r.owners.get(o as usize),
-                            _ => None,
-                        },
-                    })
+                    .map(|i| KindItem::new(&r, i.node, i.path, i.at, i.size))
                     .collect(),
             })
             .collect();
@@ -399,11 +489,12 @@ pub(crate) fn now() -> u64 {
 }
 
 /// Apps, games and loose files worth deleting, best first.
-#[tauri::command]
+#[tauri::command(async)]
 fn suggestions(stale_days: u64, app: AppHandle, state: State<AppState>) -> Result<Vec<Suggestion>, String> {
     let mut list = suggest::suggest(&*result(&state)?, now(), stale_days);
     let locked = keep::get(&app).locked;
-    list.retain(|s| !wsm_core::zones::within(Path::new(&s.path), &locked));
+    // The read may be older than the last clean up.
+    list.retain(|s| !wsm_core::zones::within(Path::new(&s.path), &locked) && Path::new(&s.path).exists());
     state.0.lock().unwrap().suggestions = list.clone();
     Ok(list)
 }
@@ -549,7 +640,7 @@ fn sort_root_set(folder: String, app: AppHandle) -> Result<(), String> {
 }
 
 /// An error when sorted files have no business in `path`.
-fn fit(path: &Path) -> Result<(), String> {
+pub(crate) fn fit(path: &Path) -> Result<(), String> {
     if !path.is_absolute() || wsm_core::zones::protected(path) || path.parent().is_none() {
         return Err("Windows or an app needs that folder for itself. Pick another one.".into());
     }
@@ -606,10 +697,7 @@ async fn sort_plan(preset: String, flat: bool, cloud: Option<String>, app: AppHa
         let _one = READING.lock().unwrap_or_else(|e| e.into_inner());
         let state = app.state::<AppState>();
         let key = cloud.clone().unwrap_or_default();
-        let (mut plans, scanned) = {
-            let s = state.0.lock().unwrap();
-            (s.plans.get(&key).cloned(), s.result.clone())
-        };
+        let mut plans = state.0.lock().unwrap().plans.get(&key).cloned();
         if preset == "quick" {
             let scans: Vec<_> = ["Downloads", "Desktop"].iter().map(|d| profile().join(d)).filter(|d| d.is_dir()).map(|d| scan::scan(&d, vec![], &Progress::default())).collect();
             plans = Some(HashMap::from([("quick", sort::quick(&scans, &profile()))]));
@@ -626,16 +714,18 @@ async fn sort_plan(preset: String, flat: bool, cloud: Option<String>, app: AppHa
             let disks = sysinfo::Disks::new_with_refreshed_list().map_err(|e| e.to_string())?;
             let mut all: HashMap<&'static str, Vec<Move>> = HashMap::new();
             for d in disks.iter().filter(|d| !d.is_removable() && !is_cloud_drive(d)) {
-                let mount = d.mount_point();
-                let covered = scanned.clone().filter(|r| owners::path_key(Path::new(&r.root_path)) == owners::path_key(mount));
-                let r = covered.unwrap_or_else(|| Arc::new(scan::scan(mount, owners::detect(), &Progress::default())));
-                plans_of(&r, None, &mut all);
+                if let Some(l) = look(&app, d.mount_point(), &Default::default(), false) {
+                    plans_of(&l.result, None, &mut all);
+                }
             }
             state.0.lock().unwrap().plans.insert(key, all.clone());
             plans = Some(all);
         }
         let mut plan = plans.unwrap_or_default().remove(preset.as_str()).ok_or("Unknown preset.")?;
         prepare(&app, &mut plan, flat);
+        if cloud.is_none() && preset != "names" {
+            learn::apply(&app, &mut plan);
+        }
         state.0.lock().unwrap().plan = plan.clone();
         Ok(plan)
     })
@@ -649,6 +739,38 @@ async fn game_apps() -> Vec<Owner> {
     tauri::async_runtime::spawn_blocking(|| owners::detect().into_iter().filter(|o| !o.root.is_empty() && o.source != owners::Source::Store).collect())
         .await
         .unwrap_or_default()
+}
+
+/// The game keys held down right now, asked from Windows itself: the page does not always get them.
+/// Nothing while another program is in front.
+#[tauri::command(async)]
+fn game_keys() -> Vec<&'static str> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_DOWN, VK_LEFT, VK_LWIN, VK_MENU, VK_RIGHT, VK_RWIN, VK_SPACE, VK_UP};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+        const KEYS: [(u16, &str); 9] = [
+            (b'W' as u16, "KeyW"),
+            (b'A' as u16, "KeyA"),
+            (b'S' as u16, "KeyS"),
+            (b'D' as u16, "KeyD"),
+            (VK_UP, "ArrowUp"),
+            (VK_LEFT, "ArrowLeft"),
+            (VK_DOWN, "ArrowDown"),
+            (VK_RIGHT, "ArrowRight"),
+            (VK_SPACE, "Space"),
+        ];
+        let mut pid = 0;
+        // SAFETY: plain reads of the window in front and of the keyboard; `pid` outlives the call.
+        let held = |k: u16| unsafe { GetAsyncKeyState(k as i32) } < 0;
+        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
+        if pid != std::process::id() || [VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held) {
+            return vec![];
+        }
+        KEYS.into_iter().filter(|k| held(k.0)).map(|k| k.1).collect()
+    }
+    #[cfg(not(windows))]
+    vec![]
 }
 
 /// Opens the Recycle Bin in Explorer, to look before emptying it.
@@ -751,11 +873,24 @@ fn icon_response(app: &AppHandle, path: &str) -> tauri::http::Response<Vec<u8>> 
     .unwrap()
 }
 
+/// `/preview/<path>`: a PNG or plain text.
+fn preview_response(path: &str) -> tauri::http::Response<Vec<u8>> {
+    let builder = tauri::http::Response::builder().header("Access-Control-Allow-Origin", "*").header("Cache-Control", "no-store");
+    match preview::get(path) {
+        Some(b) => builder.header("Content-Type", if b.starts_with(b"\x89PNG") { "image/png" } else { "text/plain; charset=utf-8" }).body(b),
+        None => builder.status(404).body(vec![]),
+    }
+    .unwrap()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // A copy of this program that only reads the start of documents: see `ai::peek`.
     if std::env::args().nth(1).as_deref() == Some("--peek") {
         return ai::peek_here();
+    }
+    if let (Some(preview::ARG), Some(path)) = (std::env::args().nth(1).as_deref(), std::env::args_os().nth(2)) {
+        return preview::here(Path::new(&path));
     }
     let Some(only) = single::claim(r"Local\com.wheretago.storagemanager-show", &std::env::args().collect::<Vec<_>>()) else { return };
     tauri::Builder::default()
@@ -769,6 +904,7 @@ pub fn run() {
             let handle = app.handle().clone();
             app.manage(watch::load(&handle));
             app.manage(keep::load(&handle));
+            app.manage(learn::load(&handle));
             watch::setup(&handle)?;
             single::listen(only, &handle);
             Ok(())
@@ -776,6 +912,10 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("icon", |ctx, req, responder| {
             let app = ctx.app_handle().clone();
             let path = req.uri().path().to_string();
+            if let Some(file) = path.strip_prefix("/preview/").map(icons::decode) {
+                std::thread::spawn(move || responder.respond(preview_response(&file)));
+                return;
+            }
             icon_worker().send(Box::new(move || responder.respond(icon_response(&app, &path)))).ok();
         })
         .invoke_handler(tauri::generate_handler![
@@ -805,8 +945,14 @@ pub fn run() {
             ai::ai_file,
             ai::ai_run,
             ai::ai_answer,
+            ai::ai_login,
+            learn::lessons,
+            learn::lesson_forget,
+            learn::lesson_teach,
+            find_files,
             grown::grown,
             game_apps,
+            game_keys,
             open_recycle_bin,
             ram::ram_list,
             ram::ram_close,

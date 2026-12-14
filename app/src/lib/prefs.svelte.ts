@@ -27,6 +27,12 @@ interface Prefs {
   darkFirst: boolean;
   /** Saved since the language follows Windows. Older saves held "en" without anyone choosing it. */
   langFirst: boolean;
+  /** Saved since the app opens without a title bar. Older saves held "normal" without anyone choosing it. */
+  frameFirst: boolean;
+  /** AI sort: a folder per year inside each topic. */
+  aiYears: boolean;
+  /** The last "What's new" seen; null: a new user. */
+  news: number | null;
   /** Size of the user's cloud plans in GB, for when it can't be found out. */
   cloudPlan: Partial<Record<Cloud["provider"], number>>;
 }
@@ -36,6 +42,8 @@ function saved(): Partial<Prefs> {
     const p = JSON.parse(localStorage.getItem("prefs") ?? "{}");
     if (!p.darkFirst) delete p.theme;
     if (!p.langFirst && p.lang === "en") delete p.lang;
+    if (!p.frameFirst && p.frame === "normal") delete p.frame;
+    if (p.theme || p.darkFirst) p.news ??= 0;
     return p;
   } catch {
     return {};
@@ -43,7 +51,7 @@ function saved(): Partial<Prefs> {
 }
 
 /** UI preferences, kept in localStorage. Read them anywhere; templates update on change. */
-export const prefs = $state<Prefs>({ theme: "dark", lang: navigator.language.toLowerCase().startsWith("es") ? "es" : "en", staleMonths: 6, unusedOnly: true, paths: false, cloud: "google", cloudPlan: {}, gamingPicked: false, smart: 0, frame: "normal", ...saved(), darkFirst: true, langFirst: true });
+export const prefs = $state<Prefs>({ theme: "dark", lang: navigator.language.toLowerCase().startsWith("es") ? "es" : "en", staleMonths: 6, unusedOnly: true, paths: false, cloud: "google", cloudPlan: {}, gamingPicked: false, smart: 0, frame: "borderless", aiYears: false, news: null, ...saved(), darkFirst: true, langFirst: true, frameFirst: true });
 
 export function savePrefs() {
   localStorage.setItem("prefs", JSON.stringify(prefs));

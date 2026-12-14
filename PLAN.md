@@ -164,3 +164,32 @@ Goal: less to read. Decided with the user.
 2. Icons on the home cards and clearer shortcuts; Tidy up says what moves, from where and to where.
 3. The installer asks about the desktop shortcut on a first install.
 4. Every push to `main` that changes the app is tested, built and published as `0.3.<run number>`; installed copies update themselves from it (`update.rs`).
+
+## Eighth round (2026-12-13): version 0.4
+Decided with the user.
+1. Home is the drive in the middle, with the four actions beside it, and fills the window. The ring's colours come from the last full scan of each drive and are kept.
+2. The scan screen is the minigame, waiting: no lives or score until the player moves or shoots.
+3. Preview with Space or right click, in a child process (`--preview`), like the document reader. Search over the last scan.
+4. AI sort: signs in by itself when the login ran out (`ai_login` opens the tool's own login), a folder per year inside each topic as a switch, and Deep keeps its button while documents are read.
+5. Corrections become rules (`lessons.json`): a moved file is found again by its NTFS file id. Auto-sort waits a day, so a new download stays where people look for it.
+6. Borderless is the default window. App icon with a broom. "What's new" once after an update.
+7. One read per drive, shared by all pages and kept for 6 hours (`look` in `lib.rs`); "Look again" forces a new one.
+8. The minigame asks Windows which keys are down (`game_keys`), because in full screen the page sometimes got none.
+9. Drop-down menus are drawn by the page (`Select.svelte`): the native ones did not open on one PC.
+
+## Next (planned 2026-12-13, not started)
+**0.5: trust and speed**
+1. Faster releases: they take 14 to 19 minutes, and more than half of that is `cargo test` compiling the app a second time. Run it as a parallel job that publishing waits for.
+2. Signed installer: apply to SignPath Foundation (free for open source), then sign in the workflow. Only the owner can apply.
+3. A test channel: pushes to a `beta` branch publish a pre-release for testers, so `main` reaches everyone only after someone tried it.
+4. Spanish tray menu and Windows notifications; they are English only.
+
+**0.6: smarter sorting**
+1. Try a real answer from Claude Code and Codex; so far only pasted answers were tried.
+2. Deep sort for photos by date and place taken, read on the PC and never sent.
+
+**Later**
+- Monthly reminder with what grew and what can go.
+- Microsoft Store, if the fast scan (administrator) can be allowed there.
+
+**Waiting for the tester:** closing and reopening as administrator on Windows 11.

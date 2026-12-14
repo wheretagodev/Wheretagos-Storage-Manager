@@ -91,6 +91,7 @@
       class:headed={group && d.children![0].y0 - d.y0 >= HEADER}
       style="left:{d.x0}px;top:{d.y0}px;width:{w}px;height:{h}px;z-index:{d.depth};--c:{COLORS[cat]}"
       title="{title(n)} · {bytes(n.size)}"
+      data-file={n.kind.type === "file" ? p : undefined}
       role="treeitem"
       aria-selected="false"
       onclick={(e) => {

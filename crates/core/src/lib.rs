@@ -5,11 +5,13 @@ pub mod ai;
 pub mod cloud;
 pub mod data;
 pub mod dupes;
+pub mod find;
 pub mod grown;
 #[cfg(windows)]
 mod mft;
 pub mod junk;
 pub mod kinds;
+pub mod lessons;
 pub mod migrate;
 pub mod owners;
 pub mod peek;

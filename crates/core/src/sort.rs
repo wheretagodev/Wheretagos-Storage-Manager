@@ -79,7 +79,7 @@ pub struct Move {
 }
 
 /// Year of a Unix time (UTC).
-fn year(secs: u64) -> i64 {
+pub(crate) fn year(secs: u64) -> i64 {
     // Days to civil date (Howard Hinnant's algorithm), year only.
     let z = (secs / 86_400) as i64 + 719_468;
     let era = z.div_euclid(146_097);
@@ -234,7 +234,7 @@ pub fn flatten(moves: &mut [Move]) {
 
 /// The shared start of names like `MATH101_Homework1`, `Math101 - notes` or `biology-lab2`.
 /// None when there is no separator, or when it is a word cameras and apps put on everything.
-fn stem_group(name: &str) -> Option<&str> {
+pub(crate) fn stem_group(name: &str) -> Option<&str> {
     const COMMON: &[&str] = &[
         "img", "image", "images", "vid", "video", "dsc", "dscn", "pxl", "screenshot", "screen", "captura", "whatsapp", "photo", "foto", "scan", "scanned", "document", "documento", "doc", "copy", "copia",
         "copy of", "copia de", "new", "nuevo", "untitled", "sin título", "file", "download", "final", "the", "readme", "license", "invoice", "my", "mi",
@@ -307,6 +307,9 @@ pub struct Run {
     /// Unix seconds.
     pub at: u64,
     pub moves: Vec<Move>,
+    /// The number each moved file keeps wherever the user takes it: see `lessons`. Older runs have none.
+    #[serde(default)]
+    pub ids: Vec<u64>,
     /// Files that could not be moved, with why.
     pub failed: Vec<(String, String)>,
     pub undone: bool,
@@ -316,7 +319,7 @@ pub struct Run {
 /// and never touches a protected zone.
 pub fn execute(moves: Vec<Move>, label: &str, journal_dir: &Path, now: u64) -> io::Result<Run> {
     let id = (now..).find(|i| !journal_dir.join(format!("{i}.json")).exists()).unwrap_or(now);
-    let mut run = Run { id: id.to_string(), label: label.into(), at: now, moves: vec![], failed: vec![], undone: false };
+    let mut run = Run { id: id.to_string(), label: label.into(), at: now, moves: vec![], ids: vec![], failed: vec![], undone: false };
     for m in moves {
         let (from, to) = (Path::new(&m.from), Path::new(&m.to));
         let why = if zones::protected(from) || zones::protected(to) {
@@ -328,7 +331,10 @@ pub fn execute(moves: Vec<Move>, label: &str, journal_dir: &Path, now: u64) -> i
         };
         match why {
             Some(e) => run.failed.push((m.from, e)),
-            None => run.moves.push(m),
+            None => {
+                run.ids.push(crate::lessons::id(to));
+                run.moves.push(m);
+            }
         }
     }
     // shortcut: the journal is written once at the end, so a crash mid-run loses that run's undo; write per move if runs grow large.
@@ -348,6 +354,8 @@ fn relocate(from: &Path, to: &Path) -> io::Result<()> {
 /// automatic sorting is one entry with one undo.
 pub fn merge_day(run: Run, dir: &Path) -> io::Result<Run> {
     let Some(mut old) = history(dir).into_iter().find(|r| r.id != run.id && r.label == run.label && !r.undone && r.at / 86_400 == run.at / 86_400) else { return Ok(run) };
+    old.ids.resize(old.moves.len(), 0);
+    old.ids.extend(run.ids);
     old.moves.extend(run.moves);
     old.failed.extend(run.failed);
     old.at = run.at;

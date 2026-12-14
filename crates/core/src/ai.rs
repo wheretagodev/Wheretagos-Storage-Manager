@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 pub struct Item {
     pub path: PathBuf,
     pub size: u64,
+    /// Unix seconds.
+    pub modified: u64,
 }
 
 /// More names than this make a question too long for the free chats.
@@ -27,11 +29,15 @@ pub fn loose(profile: &Path) -> Vec<Item> {
             let (path, md) = (e.path(), e.metadata().ok()?);
             let ext = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
             let hidden = e.file_name().to_string_lossy().starts_with(['.', '~']);
-            (md.is_file() && !hidden && !SKIP.contains(&ext.as_str()) && !zones::protected(&path)).then(|| (md.modified().ok(), Item { path, size: md.len() }))
+            (md.is_file() && !hidden && !SKIP.contains(&ext.as_str()) && !zones::protected(&path)).then(|| {
+                let modified = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+                Item { path, size: md.len(), modified }
+            })
         })
         .collect();
-    out.sort_by(|a, b| b.0.cmp(&a.0));
-    out.into_iter().map(|(_, i)| i).take(MOST).collect()
+    out.sort_by_key(|i| std::cmp::Reverse(i.modified));
+    out.truncate(MOST);
+    out
 }
 
 /// Space for first lines in one question: it has to fit a free chat.
@@ -99,14 +105,18 @@ fn parse(answer: &str, files: usize) -> Vec<(String, Vec<usize>)> {
         .collect()
 }
 
-/// The moves an answer stands for.
-pub fn plan(items: &[Item], answer: &str) -> Vec<Move> {
+/// The moves an answer stands for. `years`: a folder per year inside each topic.
+pub fn plan(items: &[Item], answer: &str, years: bool) -> Vec<Move> {
     let mut taken = HashSet::new();
     let mut out = vec![];
     for (name, picked) in parse(answer, items.len()) {
         for f in picked.into_iter().map(|i| &items[i]) {
             let Some(drive) = sort::drive(&f.path) else { continue };
-            let to = sort::free_name(&sort::base_of("ai", &drive).join(&name), &f.path.file_name().unwrap_or_default().to_string_lossy(), &mut taken);
+            let mut dir = sort::base_of("ai", &drive).join(&name);
+            if years && f.modified > 0 {
+                dir.push(sort::year(f.modified).to_string());
+            }
+            let to = sort::free_name(&dir, &f.path.file_name().unwrap_or_default().to_string_lossy(), &mut taken);
             out.push(Move { from: f.path.to_string_lossy().into(), to: to.to_string_lossy().into(), size: f.size, suggested: true, kind: "ai".into() });
         }
     }
@@ -131,8 +141,9 @@ mod tests {
 
     #[test]
     fn answers_stay_inside_the_sorted_folder() {
-        let items = [Item { path: r"C:\me\Downloads\hw.pdf".into(), size: 1 }];
-        let m = plan(&items, r"..\..\Windows\System32: 1");
+        let items = [Item { path: r"C:\me\Downloads\hw.pdf".into(), size: 1, modified: 1_700_000_000 }];
+        let m = plan(&items, r"..\..\Windows\System32: 1", false);
         assert_eq!(m[0].to, r"C:\Files\Windows System32\hw.pdf");
+        assert_eq!(plan(&items, "School: 1", true)[0].to, r"C:\Files\School\2023\hw.pdf");
     }
 }

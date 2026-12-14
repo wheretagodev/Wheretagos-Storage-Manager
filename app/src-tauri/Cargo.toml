@@ -1,6 +1,6 @@
 [package]
 name = "storage-manager"
-version = "0.3.0"
+version = "0.4.0"
 description = "Wheretago's Storage Manager"
 authors = ["Wheretago"]
 license = "MIT"
@@ -31,6 +31,8 @@ sysinfo = { version = "0.40", default-features = false, features = ["disk", "sys
 png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
+# Already built for Tauri; here for the previews.
+windows = { version = "0.62", features = ["Data_Pdf", "Storage_Streams", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_UI_Shell"] }
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
@@ -39,6 +41,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_Storage_Packaging_Appx",
   "Win32_System_Com",
   "Win32_System_Threading",
+  "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }

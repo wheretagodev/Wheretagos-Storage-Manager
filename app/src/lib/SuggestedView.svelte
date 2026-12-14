@@ -127,6 +127,7 @@
       class:on={picked.has(i.key)}
       class:kept={!i.junk && isKept(i.key)}
       data-pick={i.app || (!i.junk && isKept(i.key)) ? undefined : i.key}
+      data-file={i.file && !i.file.isDir ? i.key : undefined}
       role="presentation"
       title={i.junk?.paths.join("\n") ?? i.key}
       oncontextmenu={(e) => {

@@ -15,7 +15,7 @@ jobs:
   installer:
     runs-on: windows-latest
     env:
-      VERSION: 0.3.${{ github.run_number }}
+      VERSION: 0.4.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

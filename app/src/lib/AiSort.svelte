@@ -1,16 +1,19 @@
 <script lang="ts">
-  // An AI sorts by what files are for. It sees file names only, and its answer is shown before anything moves.
+  // An AI sorts by what files are for. It sees file names (and first lines, when asked to), and its answer is shown before anything moves.
   import { onMount } from "svelte";
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
   import { api, type AiReady, type Move } from "$lib/api";
   import { count } from "$lib/format";
-  import { prefs, t } from "$lib/prefs.svelte";
+  import { prefs, savePrefs, t } from "$lib/prefs.svelte";
   import Pig from "$lib/Pig.svelte";
 
   let { onplan }: { onplan: (plan: Move[]) => void } = $props();
 
   let ready = $state<AiReady | null>(null);
+  let tools = $state<[string, string][]>([]);
   let asking = $state("");
+  /** The AI whose login is open in the browser. */
+  let signing = $state("");
   let chat = $state(false);
   let copied = $state(false);
   let answer = $state("");
@@ -23,24 +26,39 @@
     deep = next;
     ready = null;
     copied = false;
-    api.aiReady(prefs.lang, next).then((r) => next === deep && (ready = r), fail);
+    api.aiReady(prefs.lang, next).then((r) => next === deep && ((ready = r), (tools = r.tools)), fail);
   }
   onMount(() => read(false));
 
-  async function run(tool: [string, string]) {
+  let tries = 0;
+  async function run(tool: [string, string], again = false) {
+    const mine = ++tries;
     error = "";
     asking = tool[1];
     try {
-      onplan(await api.aiRun(tool[0], ready!.question));
+      const plan = await api.aiRun(tool[0], ready!.question, prefs.aiYears);
+      if (mine === tries) onplan(plan);
     } catch (e) {
-      fail(e);
+      if (mine !== tries) return;
+      if (e !== "signin") fail(e);
+      else if (again) error = t("{name} still says you are not signed in.", { name: tool[1] });
+      else {
+        // The login opens by itself, and the sorting goes on after it.
+        asking = "";
+        signing = tool[1];
+        const ok = await api.aiLogin(tool[0]).then(() => true, (e) => (mine === tries && (error = t(String(e))), false));
+        if (mine !== tries) return;
+        signing = "";
+        if (ok) return run(tool, true);
+      }
     }
     asking = "";
   }
+  const stop = () => (tries++, (asking = signing = ""));
   async function copy() {
     await navigator.clipboard.writeText(ready!.question).then(() => (copied = true), fail);
   }
-  const use = () => ((error = ""), api.aiAnswer(answer).then(onplan, fail));
+  const use = () => ((error = ""), api.aiAnswer(answer, prefs.aiYears).then(onplan, fail));
 </script>
 
 <div class="ai">
@@ -48,6 +66,11 @@
   {#if asking}
     <h2>{t("{name} is sorting your files…", { name: asking })}</h2>
     <p>{t("This can take a minute or two.")}</p>
+    <button onclick={stop}>{t("Cancel")}</button>
+  {:else if signing}
+    <h2>{t("Sign in to {name}", { name: signing })}</h2>
+    <p>{t("Its page opened in your browser. The sorting goes on by itself after that.")}</p>
+    <button onclick={stop}>{t("Cancel")}</button>
   {:else if !chat}
     <h2>{t("Sort by what files are for")}</h2>
     <p>{t("School work, official documents, receipts… An AI puts your {n} loose files in folders.", { n: ready ? count(ready.files) : "…" })}</p>
@@ -56,10 +79,11 @@
       <button role="radio" aria-checked={deep} onclick={() => read(true)}>{t("Deep: first lines too")}</button>
     </div>
     <p class="sees">{t(deep ? "The AI also gets how each document starts and the site it came from. Long numbers and e-mails are hidden." : "The AI gets file names, nothing else.")}</p>
+    <label class="years"><input type="checkbox" bind:checked={prefs.aiYears} onchange={savePrefs} />{t("A folder per year inside each topic")}</label>
     {#if error}<p class="msg err" role="alert">{error}</p>{/if}
     <div class="do">
-      {#each ready?.tools ?? [] as tool (tool[0])}<button class="primary big" disabled={!ready?.files} onclick={() => run(tool)}>{t("Ask {name}", { name: tool[1] })}</button>{/each}
-      <button class="big" class:primary={!ready?.tools.length} disabled={!ready?.files} onclick={() => ((chat = true), (error = ""))}>{t("Use any AI chat, free")}</button>
+      {#each tools as tool (tool[0])}<button class="primary big" disabled={!ready?.files} onclick={() => run(tool)}>{ready ? t("Ask {name}", { name: tool[1] }) : t("Reading your files…")}</button>{/each}
+      <button class="big" class:primary={!tools.length} disabled={!ready?.files} onclick={() => ((chat = true), (error = ""))}>{t("Use any AI chat, free")}</button>
     </div>
   {:else}
     <ol>
@@ -110,6 +134,12 @@
   .sees {
     min-height: 3em;
     font-size: 13px;
+  }
+  .years {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
   }
   .err {
     color: var(--danger);

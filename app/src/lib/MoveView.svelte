@@ -5,6 +5,7 @@
   import { ago, bytes, driveIcon, ownerIcon, place } from "$lib/format";
   import { t } from "$lib/prefs.svelte";
   import Icon from "$lib/Icon.svelte";
+  import Select from "$lib/Select.svelte";
   import StarLock from "$lib/StarLock.svelte";
   import { isKept, isLocked, keptLast } from "$lib/keep.svelte";
 
@@ -125,16 +126,12 @@
     {/if}
     <label class="inline">
       {t("Aim for")}
-      <select bind:value={target} title={t("The app suggests enough to move until the drive is this full.")}>
-        {#each [0.7, 0.8, 0.85, 0.9] as v}<option value={v}>{t("{p}% full", { p: v * 100 })}</option>{/each}
-      </select>
+      <Select bind:value={target} title={t("The app suggests enough to move until the drive is this full.")} options={[0.7, 0.8, 0.85, 0.9].map((v) => [v, t("{p}% full", { p: v * 100 })])} />
     </label>
     <span class="grow"></span>
     <label class="inline">
       {t("Move to")}
-      <select bind:value={dest}>
-        {#each others as d}<option value={d.mount}>{d.mount.replace(/\\$/, "")} {d.label} · {bytes(d.free)} {t("free")}</option>{/each}
-      </select>
+      <Select bind:value={dest} options={others.map((d) => [d.mount, `${d.mount.replace(/\\$/, "")} ${d.label} · ${bytes(d.free)} ${t("free")}`])} />
     </label>
   </div>
 

@@ -3473,7 +3473,7 @@ checksum = "ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7"
 
 [[package]]
 name = "storage-manager"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "png",
  "serde",
@@ -3485,6 +3485,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
+ "windows",
  "windows-sys 0.61.2",
  "wsm-core",
 ]

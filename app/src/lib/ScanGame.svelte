@@ -1,5 +1,6 @@
 <script lang="ts">
-  // The minigame played while a scan runs (it has nothing to do with the scan): walk the pig with WASD, the arrows or the right mouse button, hold the mouse (or Space) to shoot.
+  // The scan screen: the pig searches the files that come by. Moving or shooting turns it into a
+  // minigame (it has nothing to do with the scan): walk the pig with WASD, the arrows or the right mouse button, hold the mouse (or Space) to shoot.
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { gameKey } from "$lib/gamekey";
   import { onMount } from "svelte";
@@ -55,8 +56,8 @@
   const PIG = 30;
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  /** `autostart`: opened by pressing a movement key, so the round starts at once. */
-  let { autostart = false }: { autostart?: boolean } = $props();
+  /** `playing`: a round is on or just ended, so the page leaves it up when the scan is done. */
+  let { playing = $bindable(false) }: { playing?: boolean } = $props();
   let canvas: HTMLCanvasElement;
   let w = $state(600);
   let h = $state(320);
@@ -64,7 +65,7 @@
   let lives = $state(LIVES);
   let wave = $state(1);
   let combo = $state(0);
-  let phase = $state<"ready" | "on" | "over">("ready");
+  let phase = $state<"wait" | "on" | "over">("wait");
   let best = $state(Number(localStorage.getItem("gameBest") ?? 0));
   let record = $state(false);
   let active = $state<{ id: Power; left: number }[]>([]);
@@ -80,6 +81,8 @@
   /** The right button walks the pig to the pointer. */
   let walking = false;
   const keys = new Set<string>();
+  /** The same keys as Windows sees them, for when the page is not told. */
+  let held = new Set<string>();
   let enemies: Enemy[] = [];
   let shots: { x: number; y: number; vx: number; vy: number; life: number }[] = [];
   let sparks: Spark[] = [];
@@ -99,27 +102,54 @@
       (apps) => (kinds = [...kinds, ...apps.sort(() => Math.random() - 0.5).slice(0, 40).map((o) => ({ img: image(ownerIcon(o)), name: o.name, hp: 3 }))]),
       () => {},
     );
-    if (autostart) {
-      w = canvas.clientWidth;
-      h = canvas.clientHeight;
-      start();
-    }
     let last = performance.now();
     let frame = requestAnimationFrame(function tick(now) {
       // A hidden window pauses: no jump when it comes back.
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       if (phase === "on") step(dt);
+      else if (phase === "wait" && !calm) idle(dt);
       fade(dt);
       draw();
       frame = requestAnimationFrame(tick);
     });
-    return () => cancelAnimationFrame(frame);
+    const ask = setInterval(async () => {
+      held = new Set(busy() ? [] : await api.gameKeys().catch(() => []));
+      // Space may be pressing a button.
+      if (phase === "wait" && [...held].some((k) => k !== "Space")) start();
+    }, 30);
+    return () => {
+      clearInterval(ask);
+      cancelAnimationFrame(frame);
+      playing = false;
+    };
   });
+
+  /** Nobody plays: files come to the pig, which looks at each and lets it go. */
+  function idle(dt: number) {
+    time += dt;
+    [pig.x, pig.y] = [w / 2, h / 2];
+    if ((next -= dt) <= 0) {
+      spawn();
+      next = rand(0.5, 1.1);
+    }
+    enemies = enemies.filter((e) => {
+      const d = Math.hypot(pig.x - e.x, pig.y - e.y);
+      if (d < 64) {
+        rings.push({ x: e.x, y: e.y, r: e.r, life: 0.8, color: TINT[""] });
+        burst(e.x, e.y, 5, TINT[""], 110);
+        return false;
+      }
+      e.x += ((pig.x - e.x) / d) * e.v * 3 * dt;
+      e.y += ((pig.y - e.y) / d) * e.v * 3 * dt;
+      return true;
+    });
+  }
 
   function start() {
     pig = { x: w / 2, y: h / 2, vx: 0, vy: 0, hurt: 0, kick: 0 };
-    enemies = [];
+    // The files on their way stay: the round begins with them.
+    enemies = phase === "wait" ? enemies.filter((e) => Math.hypot(pig.x - e.x, pig.y - e.y) > 130) : [];
     shots = [];
     sparks = [];
     rings = [];
@@ -132,6 +162,7 @@
     next = 0.5;
     record = false;
     phase = "on";
+    playing = true;
     focus();
     say(w / 2, h / 2 - 80, t("Wave {n}", { n: 1 }), "#ffffff", true);
   }
@@ -139,7 +170,8 @@
   /** Coming back from the tray or another window, Windows can leave the keyboard with the frame and not the page. */
   function focus() {
     canvas.focus();
-    getCurrentWebview().setFocus().catch(() => {});
+    // Only then: it takes the focus away for a moment, which lets go of the keys held.
+    if (!document.hasFocus()) getCurrentWebview().setFocus().catch(() => {});
   }
 
   const rand = (a: number, b: number) => a + Math.random() * (b - a);
@@ -157,7 +189,8 @@
       y: at ? at.y + rand(-20, 20) : h / 2 + Math.sin(angle) * far,
       vx: 0,
       vy: 0,
-      v: (rand(48, 72) + wave * 5) * (tough === "giant" ? 0.55 : tough === "armour" ? 0.75 : tough === "quick" ? 1.9 : 1) / (0.8 + kind.hp * 0.2),
+      // A bigger window is a longer way: the same time to arrive.
+      v: Math.max(1, far / 450) * (rand(48, 72) + wave * 5) * (tough === "giant" ? 0.55 : tough === "armour" ? 0.75 : tough === "quick" ? 1.9 : 1) / (0.8 + kind.hp * 0.2),
       r: small ? 12 : tough === "giant" ? 40 : tough === "quick" ? 15 : 15 + kind.hp * 3,
       hp,
       max: hp,
@@ -241,7 +274,7 @@
       next = Math.max(0.22, 1 - wave * 0.07) * rand(0.6, 1.3);
     }
 
-    const down = (...k: string[]) => (k.some((x) => keys.has(x)) ? 1 : 0);
+    const down = (...k: string[]) => (k.some((x) => keys.has(x) || held.has(x)) ? 1 : 0);
     let ax = down("KeyD", "ArrowRight") - down("KeyA", "ArrowLeft");
     let ay = down("KeyS", "ArrowDown") - down("KeyW", "ArrowUp");
     if (walking && !ax && !ay && Math.hypot(aim.x - pig.x, aim.y - pig.y) > 12) [ax, ay] = [aim.x - pig.x, aim.y - pig.y];
@@ -258,7 +291,7 @@
 
     if (reload <= 0) {
       if (firing) shoot(aim.x, aim.y);
-      else if (keys.has("Space") && enemies.length) {
+      else if ((keys.has("Space") || held.has("Space")) && enemies.length) {
         // The keyboard aims by itself at the nearest.
         const near = enemies.reduce((a, b) => (Math.hypot(a.x - pig.x, a.y - pig.y) < Math.hypot(b.x - pig.x, b.y - pig.y) ? a : b));
         shoot(near.x, near.y);
@@ -514,8 +547,8 @@
         c.arc(pig.x, pig.y, 48 + Math.sin(time * 6) * 2, 0, Math.PI * 2);
         c.stroke();
       }
-      // Aim.
-      c.globalAlpha = 0.9;
+      // Aim, once there is a mouse.
+      c.globalAlpha = aim.x || aim.y ? 0.9 : 0;
       c.strokeStyle = "#ffffff";
       c.lineWidth = 2;
       const r = firing ? 9 : 13;
@@ -544,8 +577,14 @@
   }
 
   // ---- Controls ----
+  /** Typing, or something is open in front. */
+  const busy = () => !!(document.activeElement?.closest("input, textarea") || document.querySelector("dialog[open], [role=dialog]"));
   function onkey(e: KeyboardEvent) {
     const key = gameKey(e);
+    const at = e.target as HTMLElement;
+    if (e.type === "keydown" && busy()) return;
+    // The first move or shot starts the round. Space still presses a button that has the focus.
+    if (phase === "wait" && e.type === "keydown" && key && !e.altKey && !e.ctrlKey && !e.metaKey && !(key === "Space" && at.closest?.("button"))) start();
     // A tap on Alt opens the window's menu, which swallows the next key.
     if (phase === "on" && e.key === "Alt") e.preventDefault();
     if (phase !== "on" || !key) return;
@@ -579,6 +618,7 @@
     aria-label={t("Minigame: move with WASD or the arrows, hold the mouse or Space to shoot")}
     onpointermove={buttons}
     onpointerdown={(e) => {
+      if (phase === "wait") start();
       if (phase !== "on") return;
       focus();
       canvas.setPointerCapture(e.pointerId);
@@ -603,25 +643,18 @@
         <span style="--c:{POWER[a.id].color}"><svg viewBox="-11 -11 22 22" width="18" height="18"><path d={POWER[a.id].path} /></svg>{t(POWER[a.id].name)}<i style="width:{a.left * 100}%"></i></span>
       {/each}
     </div>
-  {:else}
+  {:else if phase === "over"}
     <div class="card">
-      <Pig size={120} play={phase === "over" ? (record ? "win" : "dizzy") : "wink"} every={phase === "over" ? 3500 : 0} />
-      <h2>{phase === "over" ? t(record ? "New record!" : "Game over") : t("Keep the pig safe")}</h2>
-      {#if phase === "over"}
-        <p class="num total">{count(score)}</p>
-        <p>{t("Wave {n}", { n: wave })} · {t("best {n}", { n: count(best) })}</p>
-      {:else}
-        <p>{t("Just a game: your real files are never touched.")}</p>
-        <div class="keys">
-          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> {t("or arrows: move")}</span>
-          <span><kbd>{t("hold right click")}</kbd> {t("move with the mouse")}</span>
-          <span><kbd>{t("hold click")}</kbd> {t("shoot")}</span>
-          <span><kbd>{t("Space")}</kbd> {t("shoot the nearest")}</span>
-        </div>
-      {/if}
+      <Pig size={120} play={record ? "win" : "dizzy"} every={3500} />
+      <h2>{t(record ? "New record!" : "Game over")}</h2>
+      <p class="num total">{count(score)}</p>
+      <p>{t("Wave {n}", { n: wave })} · {t("best {n}", { n: count(best) })}</p>
       <!-- svelte-ignore a11y_autofocus -->
-      <button class="primary big" autofocus onclick={start}>{phase === "over" ? t("Play again") : t("Play")}</button>
+      <button class="primary big" autofocus onclick={start}>{t("Play again")}</button>
     </div>
+  {:else}
+    <div class="sniffer"><Pig size={128} play="magnify" every={2500} /></div>
+    <p class="hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> {t("or arrows to play, click to shoot")}</p>
   {/if}
 </div>
 
@@ -779,19 +812,26 @@
   .card button:hover:not(:disabled) {
     background: #ff8fb3;
   }
-  .keys {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 8px 22px;
-    margin-top: 6px;
-    font-size: 13px;
-    color: #ffffffb0;
+  /* Clicks go through to the canvas: one on the pig starts the round too. */
+  .sniffer,
+  .hint {
+    position: absolute;
+    pointer-events: none;
   }
-  .keys span {
+  .sniffer {
+    inset: 0;
+    display: grid;
+    place-items: center;
+  }
+  .hint {
+    inset: auto 0 22px;
     display: flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
+    margin: 0;
+    font-size: 13px;
+    color: #ffffff80;
   }
   kbd {
     padding: 5px 8px;

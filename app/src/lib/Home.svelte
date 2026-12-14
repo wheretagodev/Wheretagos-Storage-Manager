@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { openPath } from "@tauri-apps/plugin-opener";
   import { api, type Drive, type JunkView, type Move, type Preset, type Ram, type Run, type Settings } from "$lib/api";
-  import { bytes, count, driveIcon, folderOf, nameIn, pathIcon } from "$lib/format";
+  import { bytes, COLORS, count, driveIcon, folderOf, nameIn, pathIcon } from "$lib/format";
   import { feedPig } from "$lib/meal.svelte";
   import { prefs, savePrefs, t } from "$lib/prefs.svelte";
   import { withKeys } from "$lib/dragpick";
@@ -42,6 +42,7 @@
     loadRam().catch((e) => say("ram", String(e), true));
     loadSort().catch((e) => say("sort", String(e), true));
     loadPlaces();
+    loadMix().catch(() => {});
     api.settings().then((s) => (settings = s));
   });
 
@@ -174,6 +175,50 @@
   }
 
   const disks = $derived(drives.filter((d) => !d.cloud));
+
+  // ---- The drive in the middle ----
+  /** What each drive held at its last scan: bytes per part, kept so the ring has its colours right away. */
+  type Mix = Record<string, Partial<Record<(typeof PARTS)[number][0], number>>>;
+  const PARTS = [
+    ["games", "Games", COLORS.game],
+    ["apps", "Apps", COLORS.app],
+    ["media", "Photos and videos", COLORS.image],
+    ["system", "Windows and app data", "#a78bfa"],
+    ["other", "Other files", COLORS.program],
+  ] as const;
+  const PART: Record<string, (typeof PARTS)[number][0]> = { games: "games", apps: "apps", projects: "apps", videos: "media", photos: "media", music: "media", system: "system" };
+  let mix = $state<Mix>(JSON.parse(localStorage.getItem("mix") ?? "{}"));
+  async function loadMix() {
+    const s = await api.status();
+    if (!s.hasResult || s.path.length > 3) return;
+    const parts: Mix[string] = {};
+    for (const k of await api.byKind()) {
+      const p = PART[k.kind] ?? "other";
+      parts[p] = (parts[p] ?? 0) + k.size;
+    }
+    mix[s.path] = parts;
+    localStorage.setItem("mix", JSON.stringify(mix));
+  }
+  let chosen = $state("");
+  const fullest = $derived([...disks].filter((d) => !d.removable).sort((a, b) => a.free / a.total - b.free / b.total)[0]);
+  const disk = $derived(disks.find((d) => d.mount === chosen) ?? fullest ?? disks[0]);
+  const R = 104;
+  const ROUND = 2 * Math.PI * R;
+  /** The ring's arcs, as shares of the whole drive. They always add up to what is used. */
+  const arcs = $derived.by(() => {
+    if (!disk) return [];
+    const used = disk.total - disk.free;
+    const known = mix[disk.mount];
+    if (!known) return [{ name: "", color: disk.free / disk.total < 0.1 ? "var(--danger)" : "var(--accent)", size: used, from: 0 }];
+    const sum = Object.values(known).reduce((n, v) => n + v, 0);
+    const fit = Math.min(1, used / Math.max(1, sum));
+    let from = 0;
+    return PARTS.map(([id, name, color]) => {
+      const size = (known[id] ?? 0) * fit + (id === "other" ? Math.max(0, used - sum) : 0);
+      from += size;
+      return { name, color, size, from: from - size };
+    }).filter((a) => a.size > used * 0.005);
+  });
   const tight = $derived([...disks].filter((d) => !d.removable && d.free / d.total < 0.1).sort((a, b) => a.free - b.free)[0]);
   const nameOf = (d: Drive) => d.label || t("Drive {d}", { d: d.mount.slice(0, 2) });
 
@@ -194,83 +239,100 @@
 </script>
 
 {#snippet icon(d: string)}
-  <svg class="ico" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path {d} fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+  <svg class="ico" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path {d} fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
 {/snippet}
 
-{#snippet note(c: Card)}
-  {#if said[c]}<p class="said" class:bad={said[c]!.bad} role="status">{said[c]!.text}</p>{/if}
+{#snippet about(c: Card, text: string)}
+  <p class:said={said[c]} class:bad={said[c]?.bad} role={said[c] ? "status" : undefined}>{said[c]?.text ?? text}</p>
 {/snippet}
 
 <div class="home">
-  <section class="hello">
-    <Pig size={104} play={tight ? "surprised" : "wink"} />
-    <h1>{tight ? t("{drive} is almost full.", { drive: nameOf(tight) }) : t("Your PC has room to breathe.")}</h1>
-    <div class="drives">
-      {#each disks as d (d.mount)}
-        {@const full = d.free / d.total < 0.1}
-        <button class="drive" onclick={() => scan(d.mount)} title={t("See what takes up space")}>
-          <Icon src={driveIcon(d.mount)} size={26} />
-          <span class="what">
-            <span class="line"><strong>{nameOf(d)}</strong><span class:warn={full}>{t("{size} free", { size: bytes(d.free) })}</span></span>
-            <span class="bar" class:full><i style="width:{(1 - d.free / d.total) * 100}%"></i></span>
-          </span>
-        </button>
-      {/each}
+  <section class="disk">
+    <div class="hello">
+      <Pig size={72} play={tight ? "surprised" : "wink"} />
+      <h1>{tight ? t("{drive} is almost full.", { drive: nameOf(tight) }) : t("Your PC has room to breathe.")}</h1>
     </div>
+    {#if disk}
+      <button class="ring" onclick={() => scan(disk.mount)} title={t("See what takes up space")}>
+        <svg viewBox="0 0 240 240" aria-hidden="true">
+          <circle cx="120" cy="120" r={R} stroke="var(--surface-3)" />
+          {#each arcs as a (a.name)}
+            {@const long = (a.size / disk.total) * ROUND}
+            <circle cx="120" cy="120" r={R} stroke={a.color} stroke-dasharray="{Math.max(1, long - (arcs.length > 1 ? 3 : 0))} {ROUND}" stroke-dashoffset={-(a.from / disk.total) * ROUND} />
+          {/each}
+        </svg>
+        <span class="free"><strong class="num" class:warn={disk.free / disk.total < 0.1}>{bytes(disk.free)}</strong>{t("free of {size}", { size: bytes(disk.total) })}<em>{t("See what takes up space")}</em></span>
+      </button>
+      {#if arcs.length > 1}
+        <ul class="parts">
+          {#each arcs as a (a.name)}<li><i style="background:{a.color}"></i>{t(a.name)}<span class="num">{bytes(a.size)}</span></li>{/each}
+        </ul>
+      {/if}
+      {#if disks.length > 1}
+        <div class="drives" role="radiogroup" aria-label={t("Drives")}>
+          {#each disks as d (d.mount)}
+            <button role="radio" aria-checked={d === disk} onclick={() => (chosen = d.mount)}><Icon src={driveIcon(d.mount)} size={18} />{nameOf(d)}<span class="num" class:warn={d.free / d.total < 0.1}>{bytes(d.free)}</span></button>
+          {/each}
+        </div>
+      {/if}
+    {/if}
   </section>
 
-  <section class="cards">
+  <section class="acts">
     <article>
-      <h2>{@render icon(CARD_ICON.cache)}{t("Clear cache")}</h2>
-      <p class="figure num">{junk ? bytes(trash) : "…"}</p>
-      <p>{t("Clears up space without deleting any important file.")}</p>
-      {@render note("clean")}
-      <div class="do">
-        <button class="primary big" disabled={!trash || !!busy} onclick={clean}>{busy === "clean" ? t("Clearing…") : !junk ? t("Looking…") : trash ? t("Clear cache") : t("All clean")}</button>
+      {@render icon(CARD_ICON.cache)}
+      <div class="what">
+        <h2>{t("Clear cache")}</h2>
+        {@render about("clean", t("Clears up space without deleting any important file."))}
         {#if spots.length}<button class="plain" onclick={() => (open = "clean")}>{t("What goes?")}</button>{/if}
       </div>
+      <p class="figure num">{junk ? bytes(trash) : "…"}</p>
+      <button class="big" class:primary={trash} disabled={!trash || !!busy} onclick={clean}>{busy === "clean" ? t("Clearing…") : !junk ? t("Looking…") : trash ? t("Clear cache") : t("All clean")}</button>
     </article>
 
     <article>
-      <h2>{@render icon(CARD_ICON.smart)}{t("Smart clean")}</h2>
-      {#if estimate}<p class="figure num"><small class="to">{t("about")}</small>{bytes(estimate)}</p>{:else}<p class="figure"><svg viewBox="0 0 24 24" width="36" height="36" aria-hidden="true"><path d="M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13ZM15.500 15.500 21 21M8 10.500h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg></p>{/if}
-      <p>{t("Shows you what else can go, one step at a time. You decide.")}</p>
-      <div class="do"><button class="primary big" onclick={() => go("deep")}>{t("Start")}</button></div>
+      {@render icon(CARD_ICON.smart)}
+      <div class="what">
+        <h2>{t("Smart clean")}</h2>
+        <p>{t("Shows you what else can go, one step at a time. You decide.")}</p>
+      </div>
+      <p class="figure num">{#if estimate}<small>{t("about")}</small>{bytes(estimate)}{/if}</p>
+      <button class="big" onclick={() => go("deep")}>{t("Start")}</button>
     </article>
 
     <article>
-      <h2>{@render icon(CARD_ICON.ram)}{t("Free up RAM")}</h2>
-      <p class="figure num">{ram ? `${Math.round((1 - ram.available / ram.total) * 100)}%` : "…"}<small>{t("in use")}</small></p>
-      <p>{t("Makes your PC faster by closing apps you are not using.")}</p>
-      {@render note("ram")}
-      <div class="do">
-        <button class="primary big" disabled={!running.length || !!busy} onclick={() => (open = "ram")}>{busy === "ram" ? t("Closing…") : !ram ? t("Looking…") : t("Free up {size}", { size: bytes(back) })}</button>
+      {@render icon(CARD_ICON.ram)}
+      <div class="what">
+        <h2>{t("Free up RAM")}</h2>
+        {@render about("ram", t("Makes your PC faster by closing apps you are not using."))}
         <button class="plain" onclick={() => go("ram")}>{t("Gaming mode")}</button>
       </div>
+      <p class="figure num"><small>{t("in use")}</small>{ram ? `${Math.round((1 - ram.available / ram.total) * 100)}%` : "…"}</p>
+      <button class="big" disabled={!running.length || !!busy} onclick={() => (open = "ram")}>{busy === "ram" ? t("Closing…") : !ram ? t("Looking…") : t("Free up {size}", { size: bytes(back) })}</button>
     </article>
 
     <article>
-      <h2>{@render icon(CARD_ICON.tidy)}{t("Tidy up files")}{#if settings?.autosort}<span class="auto">{t("automatic")}</span>{/if}</h2>
-      <p class="figure num">{loose ? count(all.length) : "…"}<small>{t("loose files")}</small></p>
-      <p>{t("Puts loose files from Downloads and the Desktop into folders: PDFs, Photos…")}</p>
-      {@render note("sort")}
-      <div class="do">
-        <button class="primary big" disabled={!all.length || !!busy} onclick={startTidy}>
-          {busy === "sort" ? t("Tidying…") : busy === "undo" ? t("Putting files back…") : !loose ? t("Looking…") : all.length ? t("Tidy up") : t("All tidy")}
-        </button>
-        {#if lastSort}<button disabled={!!busy} onclick={undo}>{t("Undo")}</button><button class="plain" onclick={() => openPath(wentTo(lastSort!.moves))}>{t("Where?")}</button>{/if}
+      {@render icon(CARD_ICON.tidy)}
+      <div class="what">
+        <h2>{t("Tidy up files")}{#if settings?.autosort}<span class="auto">{t("automatic")}</span>{/if}</h2>
+        {@render about("sort", t("Puts loose files from Downloads and the Desktop into folders: PDFs, Photos…"))}
+        {#if lastSort}<button class="plain" disabled={!!busy} onclick={undo}>{t("Undo")}</button><button class="plain" onclick={() => openPath(wentTo(lastSort!.moves))}>{t("Where?")}</button>{/if}
       </div>
+      <p class="figure num"><small>{t("loose files")}</small>{loose ? count(all.length) : "…"}</p>
+      <button class="big" disabled={!all.length || !!busy} onclick={startTidy}>
+        {busy === "sort" ? t("Tidying…") : busy === "undo" ? t("Putting files back…") : !loose ? t("Looking…") : all.length ? t("Tidy up") : t("All tidy")}
+      </button>
     </article>
   </section>
 
-  <section class="more">
+  <nav class="more" aria-label={t("More")}>
     {#each MORE as [id, name, icon]}
       <button onclick={() => go(id)}>
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d={icon} fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
         {t(name)}
       </button>
     {/each}
-  </section>
+  </nav>
 </div>
 
 {#if open === "clean"}
@@ -331,149 +393,204 @@
 {/if}
 
 <style>
+  /* Fills the window: the drive on the left, what to do about it on the right. */
   .home {
     flex: 1;
     min-height: 0;
-    overflow: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
+    display: grid;
+    grid-template: minmax(0, 1fr) auto / minmax(300px, 5fr) minmax(0, 7fr);
+    gap: 12px 28px;
     animation: arrive 0.22s ease-out;
   }
-  .hello {
-    display: grid;
-    grid-template-columns: auto 1fr minmax(260px, 340px);
+  .disk {
+    display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 20px;
-    padding: 8px 4px 4px;
+    justify-content: space-between;
+    gap: 14px;
+    min-height: 0;
+    padding: 4px 0 4px 8px;
+  }
+  .hello {
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    gap: 14px;
   }
   h1 {
     margin: 0;
-    font-size: 30px;
-    line-height: 1.15;
+    font-size: 24px;
+    line-height: 1.2;
     font-weight: 500;
     letter-spacing: -0.03em;
   }
   h2 {
-    display: flex;
-    align-items: center;
-    min-height: 20px;
     margin: 0;
-    font-size: 15px;
+    font-size: 17px;
+    line-height: 1.3;
     font-weight: 600;
+    letter-spacing: -0.01em;
   }
   p {
     margin: 0;
     color: var(--muted);
-    line-height: 1.5;
+    line-height: 1.45;
   }
-  .drives {
+  .ring {
+    position: relative;
+    flex: 1 1 0;
+    min-height: 180px;
+    max-height: 540px;
+    aspect-ratio: 1;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none !important;
+  }
+  .ring svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    rotate: -90deg;
+  }
+  .ring circle {
+    fill: none;
+    stroke-width: 15;
+    transition: stroke-dasharray 0.4s, stroke-dashoffset 0.4s, stroke-width 0.15s;
+  }
+  .ring:hover circle {
+    stroke-width: 18;
+  }
+  .free {
+    position: absolute;
+    inset: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-  }
-  .drive {
-    display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 9px 12px;
-    text-align: left;
-    background: none;
-    border-color: transparent;
-  }
-  .what {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-  }
-  .line {
-    display: flex;
-    justify-content: space-between;
+    justify-content: center;
     gap: 10px;
+    font-size: 14px;
+    font-weight: 400;
     color: var(--muted);
   }
-  .line strong {
-    color: var(--ink);
+  .free strong {
+    font-size: clamp(30px, 5.4vh, 50px);
+    line-height: 1;
     font-weight: 500;
+    letter-spacing: -0.05em;
+    color: var(--ink);
   }
+  .free em {
+    margin-top: 2px;
+    font-style: normal;
+    font-size: 12px;
+    color: var(--accent);
+  }
+  .free .warn,
   .warn {
     color: var(--danger);
   }
-  .bar {
-    height: 6px;
-    border-radius: 3px;
-    background: var(--surface-3);
-    overflow: hidden;
+  @media (max-height: 700px) {
+    .free em {
+      display: none;
+    }
   }
-  .bar i {
-    display: block;
-    height: 100%;
-    background: var(--accent);
-  }
-  .bar.full i {
-    background: var(--danger);
-  }
-  .cards {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 12px;
-  }
-  article {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    min-height: 250px;
-    padding: 18px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 14px;
-  }
-  .ico {
-    flex: none;
-    box-sizing: content-box;
-    padding: 7px;
-    margin-right: 10px;
-    border-radius: 9px;
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 14%, transparent);
-  }
-  h2 .auto {
-    margin-left: auto;
-  }
-  .figure {
-    font-size: 36px;
-    line-height: 1;
-    color: var(--ink);
-    letter-spacing: -0.05em;
-  }
-  .figure small {
-    margin-left: 8px;
-    font: 400 13px/1 var(--sans);
-    letter-spacing: 0;
-    color: var(--muted);
-  }
-  .do {
+  .parts {
     display: flex;
     flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px 16px;
+    font-size: 12px;
+    color: var(--muted);
+    overflow: visible;
+  }
+  .parts li {
+    padding: 0;
+    gap: 7px;
+  }
+  .parts i {
+    width: 9px;
+    height: 9px;
+    border-radius: 3px;
+  }
+  .parts .num {
+    padding: 0;
+    color: var(--ink);
+  }
+  .drives {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+  }
+  .drives button {
+    display: flex;
     align-items: center;
-    align-content: flex-start;
-    gap: 8px 12px;
-    min-height: 68px;
-    margin-top: auto;
+    gap: 8px;
+    border-color: transparent;
+    background: none;
+    color: var(--muted);
+    border-radius: var(--r-lg);
+  }
+  .drives button[aria-checked="true"] {
+    color: var(--ink);
+    background: var(--surface-3);
+  }
+  .acts {
+    display: grid;
+    grid-auto-rows: minmax(0, 1fr);
+    min-height: 0;
+  }
+  article {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto 158px;
+    align-items: center;
+    gap: 18px;
+    min-height: 0;
+    padding: 8px 0;
+  }
+  article + article {
+    border-top: 1px solid var(--line);
+  }
+  .ico {
+    box-sizing: content-box;
+    padding: 13px;
+    border-radius: 14px;
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+  .what p {
+    margin-top: 3px;
+    font-size: 13px;
+  }
+  .figure {
+    font-size: 24px;
+    line-height: 1;
+    text-align: right;
+    white-space: nowrap;
+    letter-spacing: -0.04em;
+    color: var(--ink);
+  }
+  .figure small {
+    display: block;
+    margin-bottom: 7px;
+    font: 400 12px/1 var(--sans);
+    letter-spacing: 0;
+    color: var(--muted);
   }
   .plain {
     border: 0;
     background: none;
-    color: var(--muted);
+    color: var(--accent);
     padding: 4px;
-    margin: -4px;
+    margin: 4px 8px -4px -4px;
     font-size: 12px;
   }
   .plain:hover:not(:disabled) {
     background: none;
-    color: var(--ink);
+    color: var(--accent-hover);
   }
   label {
     display: flex;
@@ -549,12 +666,10 @@
     color: var(--muted);
   }
   .auto {
+    margin-left: 8px;
     font-size: 12px;
     font-weight: 400;
     color: var(--accent);
-  }
-  .figure .to {
-    margin: 0 8px 0 0;
   }
   .said {
     font-size: 13px;
@@ -581,15 +696,20 @@
     color: var(--muted);
   }
   .more {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
+    grid-column: 1 / -1;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 6px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
   }
   .more button {
     display: flex;
     align-items: center;
+    justify-content: center;
     gap: 10px;
-    padding: 12px 16px;
+    padding: 14px 8px;
     font-size: 14px;
     color: var(--muted);
     border-color: transparent;
@@ -598,25 +718,33 @@
   }
   .more button:hover {
     color: var(--ink);
+    background: var(--surface);
   }
-  .more button:hover,
-  .drive:hover {
-    background: var(--surface) !important;
-  }
-  .more svg,
-  .figure svg {
+  .more svg {
     flex: none;
     color: var(--accent);
   }
-  @media (max-width: 1080px) {
-    .hello {
-      grid-template-columns: auto 1fr;
+  @media (max-width: 1120px) {
+    .home {
+      column-gap: 18px;
     }
-    .drives {
-      grid-column: 1 / -1;
+    article {
+      grid-template-columns: auto minmax(0, 1fr) auto auto;
+      gap: 12px;
     }
-    .cards {
-      grid-template-columns: 1fr 1fr;
+    /* No room to explain: the tooltips and the names have to do. What was just done still shows. */
+    .what p:not(.said) {
+      display: none;
+    }
+    article .big {
+      padding: 12px 14px;
+      font-size: 13px;
+    }
+    .figure {
+      font-size: 19px;
+    }
+    .more button {
+      font-size: 13px;
     }
   }
 </style>

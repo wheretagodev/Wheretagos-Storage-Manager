@@ -7,6 +7,8 @@ use std::path::Path;
 
 /// Text kept per file.
 const MOST: usize = 240;
+/// Text shown in a preview.
+const PAGE: usize = 20_000;
 /// Bigger files are judged by name and site only.
 const BIGGEST: u64 = 60 << 20;
 
@@ -14,21 +16,38 @@ const TEXT: &[&str] = &["txt", "md", "csv", "log", "json", "xml", "html", "htm",
 const READERS: &[&str] = &["pdf", "doc", "xls", "ppt", "rtf"];
 
 pub fn peek(path: &Path) -> String {
-    let site = std::fs::read(format!("{}:Zone.Identifier", path.display())).ok().and_then(|b| host(&String::from_utf8_lossy(&b)));
+    [site(path).map(|s| format!("from {s}")), Some(tidy(&text(path, MOST * 3))).filter(|t| !t.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" | ")
+}
+
+/// The site a file was downloaded from.
+pub fn site(path: &Path) -> Option<String> {
+    std::fs::read(format!("{}:Zone.Identifier", path.display())).ok().and_then(|b| host(&String::from_utf8_lossy(&b)))
+}
+
+/// The start of a document as it is written, for the user's own eyes.
+pub fn page(path: &Path) -> String {
+    text(path, PAGE)
+}
+
+/// A file that `page` reads better than a picture of it would show.
+pub fn is_text(path: &Path) -> bool {
+    TEXT.contains(&path.extension().unwrap_or_default().to_string_lossy().to_lowercase().as_str())
+}
+
+fn text(path: &Path, most: usize) -> String {
     let ext = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-    let text = match path.metadata() {
+    match path.metadata() {
         Ok(m) if m.len() > BIGGEST || online_only(&m) => String::new(),
-        Ok(_) if TEXT.contains(&ext.as_str()) => start(path).unwrap_or_default(),
+        Ok(_) if TEXT.contains(&ext.as_str()) => start(path, most).unwrap_or_default(),
         Ok(_) if inner(&ext).is_some() => zipped(path, inner(&ext).unwrap_or_default()).unwrap_or_default(),
         #[cfg(windows)]
-        Ok(_) if READERS.contains(&ext.as_str()) => filter::text(path, MOST * 3).unwrap_or_default(),
+        Ok(_) if READERS.contains(&ext.as_str()) => filter::text(path, most).unwrap_or_default(),
         _ => String::new(),
-    };
-    [site.map(|s| format!("from {s}")), Some(tidy(&text)).filter(|t| !t.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" | ")
+    }
 }
 
 /// A file kept only in the cloud: opening it would download it.
-fn online_only(m: &std::fs::Metadata) -> bool {
+pub fn online_only(m: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     return std::os::windows::fs::MetadataExt::file_attributes(m) & (0x40_0000 | 0x4_0000 | 0x1000) != 0;
     #[cfg(not(windows))]
@@ -38,9 +57,9 @@ fn online_only(m: &std::fs::Metadata) -> bool {
     }
 }
 
-fn start(path: &Path) -> std::io::Result<String> {
+fn start(path: &Path, most: usize) -> std::io::Result<String> {
     let mut b = vec![];
-    std::fs::File::open(path)?.take(2048).read_to_end(&mut b)?;
+    std::fs::File::open(path)?.take(most.max(2048) as u64).read_to_end(&mut b)?;
     Ok(String::from_utf8_lossy(&b).into_owned())
 }
 

@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, type Settings } from "$lib/api";
+  import { api, type Lesson, type Settings } from "$lib/api";
   import { CLOUD_LABEL } from "$lib/cloud";
   import CloudIcon from "$lib/CloudIcon.svelte";
   import { keep, toggle } from "$lib/keep.svelte";
   import WhereTo from "$lib/WhereTo.svelte";
   import { place } from "$lib/format";
   import { prefs, savePrefs, t, type Frame, type Lang, type Theme } from "$lib/prefs.svelte";
+  import Select from "$lib/Select.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
   let s = $state<Settings | null>(null);
@@ -14,10 +15,13 @@
 
   let root = $state("");
   let asking = $state(false);
+  let lessons = $state<Lesson[]>([]);
+  const loadLessons = () => api.lessons().then((l) => (lessons = l));
   const loadRoot = () => api.sortRoot().then((r) => (root = r.folder));
 
   onMount(async () => {
     loadRoot();
+    loadLessons();
     s = await api.settings();
   });
 
@@ -104,6 +108,13 @@
   <section>
     <h3>{t("Sort files")}</h3>
     <div class="field"><span>{t("Goes to")}<br /><code>{root}</code></span><button onclick={() => (asking = true)}>{t("Change")}</button></div>
+    <p class="help">{t("Move a sorted file to another folder and files like it go there too.")}</p>
+    {#each lessons as l (JSON.stringify(l.what))}
+      <div class="field">
+        <span title={l.to}>{l.what.by === "name" ? `${l.what.start}…` : t("{ext} from {site}", { ext: l.what.ext.toUpperCase(), site: l.what.site })} → {place(l.to)}</span>
+        <button onclick={() => api.lessonForget($state.snapshot(l)).then(loadLessons, (e) => (error = String(e)))}>{t("Forget")}</button>
+      </div>
+    {/each}
   </section>
   {#if asking}<WhereTo onclose={() => (asking = false)} onpick={() => ((asking = false), loadRoot())} />{/if}
 
@@ -120,9 +131,7 @@
     <h3>{t("Clean up")}</h3>
     <label class="field">
       <span>{t("Suggest things unused for")}</span>
-      <select bind:value={prefs.staleMonths} onchange={savePrefs}>
-        {#each [3, 6, 12, 24] as m}<option value={m}>{t("{n} months", { n: m })}</option>{/each}
-      </select>
+      <Select bind:value={prefs.staleMonths} options={[3, 6, 12, 24].map((m) => [m, t("{n} months", { n: m })])} onchange={savePrefs} />
     </label>
   </section>
 
@@ -131,7 +140,7 @@
       <h3>{t("Background")}</h3>
       <label class="field check">
         <input type="checkbox" bind:checked={s.autosort} onchange={() => ((s!.tray ||= s!.autosort), save())} />
-        <span>{t("Sort new downloads automatically")}</span>
+        <span>{t("Tidy Downloads by itself: a day after they arrive, files go to their folder")}</span>
       </label>
       <label class="field check">
         <input type="checkbox" bind:checked={s.alerts} onchange={save} />
@@ -139,13 +148,9 @@
       </label>
       <label class="field sub">
         <span>{t("Below")}</span>
-        <select bind:value={s.alertGb} onchange={save} disabled={!s.alerts}>
-          {#each [5, 10, 20, 50] as g}<option value={g}>{g} GB</option>{/each}
-        </select>
+        <Select bind:value={s.alertGb} options={[5, 10, 20, 50].map((g) => [g, `${g} GB`])} onchange={save} disabled={!s.alerts} />
         <span>{t("or")}</span>
-        <select bind:value={s.alertShare} onchange={save} disabled={!s.alerts}>
-          {#each [0.05, 0.1, 0.15, 0.2] as v}<option value={v}>{v * 100}%</option>{/each}
-        </select>
+        <Select bind:value={s.alertShare} options={[0.05, 0.1, 0.15, 0.2].map((v) => [v, `${v * 100}%`])} onchange={save} disabled={!s.alerts} />
         <span>{t("free")}</span>
       </label>
       <label class="field check">

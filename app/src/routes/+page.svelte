@@ -13,8 +13,10 @@
   import Freed from "$lib/Freed.svelte";
   import DeepClean from "$lib/DeepClean.svelte";
   import GrewView from "$lib/GrewView.svelte";
-  import { gameKey } from "$lib/gamekey";
   import Home from "$lib/Home.svelte";
+  import News from "$lib/News.svelte";
+  import Preview, { preview } from "$lib/Preview.svelte";
+  import SearchView from "$lib/SearchView.svelte";
   import Pig from "$lib/Pig.svelte";
   import { byDefault, CLOUD_LABEL, sendToCloud } from "$lib/cloud";
   import { isLocked, isStarred, loadKeep, toggle } from "$lib/keep.svelte";
@@ -34,7 +36,7 @@
   let path = $state<number[]>([]);
   let owners = $state<OwnerRow[]>([]);
   let tab = $state<"items" | "apps">("items");
-  let mode = $state<"home" | "explore" | "clean" | "deep" | "grew" | "sort" | "move" | "ram" | "cloud">("home");
+  let mode = $state<"home" | "explore" | "clean" | "deep" | "grew" | "sort" | "move" | "ram" | "cloud" | "search">("home");
   /** Explore by folder, or by kind (games, apps, photos...). */
   let by = $state<"folder" | "kind">("folder");
   let kinds = $state<KindRow[] | null>(null);
@@ -46,8 +48,10 @@
   let clouds = $state<Cloud[]>([]);
   /** Playing the scan game; a round may outlast the scan. */
   let playing = $state(false);
-  /** The round was asked for with a movement key: start it at once. */
-  let byKey = $state(false);
+  let query = $state("");
+  let searchBox: HTMLInputElement;
+  /** Clean up's Unused list opens with apps and games only. */
+  let onlyApps = $state(false);
   let notice = $state("");
   let settingsOpen = $state(false);
   /** A newer version, downloaded. */
@@ -119,10 +123,10 @@
     e.button === 3 ? travel(past, future) : travel(future, past);
   }
   function onkey(e: KeyboardEvent) {
-    const typing = (e.target as HTMLElement).closest?.("input, select, textarea, dialog, [role=dialog]");
-    if (scanning && !playing && scanScreen && !typing && !settingsOpen && !e.altKey && !e.ctrlKey && !e.metaKey && gameKey(e) && e.code !== "Space" && e.key !== " ") {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
       e.preventDefault();
-      byKey = playing = true;
+      searchBox.focus();
+      searchBox.select();
       return;
     }
     if (playing || !e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
@@ -130,11 +134,12 @@
     e.key === "ArrowLeft" ? travel(past, future) : travel(future, past);
   }
 
-  async function scan(target: string) {
+  /** A drive read before opens at once, unless `fresh`. */
+  async function scan(target: string, fresh = false) {
     error = "";
     notice = "";
     try {
-      await api.startScan(target);
+      await api.startScan(target, fresh);
     } catch (e) {
       error = String(e);
       return;
@@ -234,8 +239,12 @@
     }
     const item = kinds?.find((k) => k.kind === kind)?.items[ix[0]];
     if (!item) return;
+    openAt(item.kind.type === "file" ? item.at.slice(0, -1) : item.at);
+  }
+  function openAt(at: number[]) {
+    mode = "explore";
     by = "folder";
-    path = item.kind.type === "file" ? item.at.slice(0, -1) : item.at;
+    path = at;
     load();
   }
   function kindMenu(e: MouseEvent, n: NodeView, p: string) {
@@ -250,6 +259,7 @@
       const fullest = [...disks].filter((d) => !d.removable).sort((a, b) => a.free / a.total - b.free / b.total)[0];
       if (fullest) scan(fullest.mount);
     }
+    onlyApps = to === "suggest";
     if (to === "suggest" || to === "dupes") {
       cleanTab = to;
       mode = "clean";
@@ -278,8 +288,10 @@
     }
   }
 
-  function showMenu(e: MouseEvent, target: string, isFolder: boolean) {
+  function showMenu(e: MouseEvent, target: string, isFolder: boolean, extra: MenuItem[] = []) {
     const items: MenuItem[] = [{ label: t("Show in Explorer"), run: () => revealItemInDir(target) }];
+    if (!isFolder) items.unshift({ label: t("Preview (Space)"), run: () => preview(target) });
+    items.push(...extra);
     // Files are never opened from here: one stray click on an .exe would run it.
     if (isFolder) items.push({ label: t("Open folder"), run: () => openPath(target) });
     if (isFolder) items.push({ label: t("Look inside only this folder"), run: () => ((mode = "explore"), scan(target)) });
@@ -311,7 +323,6 @@
     ["cloud", "Cloud", "M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 11a3.500 3.500 0 0 1 0 7Z"],
   ] as const;
   /** These work without a scan. */
-  const scanScreen = $derived(mode !== "ram" && mode !== "cloud" && mode !== "home");
   const free = $derived(mode === "ram" || mode === "cloud" || mode === "sort" || (mode === "clean" && cleanTab === "junk"));
   const disks = $derived(drives.filter((d) => !d.cloud));
 </script>
@@ -324,6 +335,10 @@
       <img class="logo" src="/logo.svg" alt="" width="30" height="30" draggable="false" data-tauri-drag-region={frameless} />
       <span data-tauri-drag-region={frameless}>Wheretago's <strong>Storage Manager</strong></span>
     </div>
+    <label class="search">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13ZM15.500 15.500 21 21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+      <input bind:this={searchBox} bind:value={query} type="search" placeholder={t("Search your files")} aria-label={t("Search your files")} title="Ctrl+F" oninput={() => query.trim() && (mode = "search")} onfocus={() => query.trim() && (mode = "search")} />
+    </label>
     <div class="mode">
       {#if update}<button class="primary" title={t("Version {v}. The app closes and opens again.", { v: update })} onclick={() => api.updateNow().catch((e) => (error = t(String(e))))}>{t("Update now")}</button>{/if}
       {#if status?.admin}
@@ -349,7 +364,7 @@
   <aside>
     <nav class="modes" aria-label={t("Views")}>
       {#each MODES as [id, label, icon]}
-        <button aria-current={mode === id || (mode === "deep" && id === "clean") || (mode === "grew" && id === "explore") ? "page" : undefined} onclick={() => ((sortStart = ""), (mode = id))}>
+        <button aria-current={mode === id || (mode === "deep" && id === "clean") || (mode === "grew" && id === "explore") ? "page" : undefined} onclick={() => ((sortStart = ""), (onlyApps = false), (playing &&= scanning), (mode = id))}>
           <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d={icon} fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
           {t(label)}
         </button>
@@ -363,7 +378,7 @@
       <button
         class="drive"
         disabled={scanning}
-        onclick={() => ((mode = free || mode === "home" ? "explore" : mode), scan(d.mount))}
+        onclick={() => ((mode = free || mode === "home" || mode === "search" ? "explore" : mode), scan(d.mount))}
         oncontextmenu={(e) => {
           e.preventDefault();
           showMenu(e, d.mount, true);
@@ -417,28 +432,25 @@
       <Home {drives} {go} scan={(m) => ((mode = "explore"), scan(m))} />
     {:else if mode === "cloud"}
       <CloudView bind:dir={cloudDir} onmenu={showMenu} />
-    {:else if playing && status}
+    {:else if (scanning || playing) && status}
       <div class="toolbar">
         <span class="stats num">
-          {#if scanning}{t("Looking through {path}", { path: place(status.path) })} · {count(status.files)} {t("files")}{:else}{t("The scan is done. Finish your round or see the results.")}{/if}
+          {#if scanning}{t("Looking through {path}", { path: place(status.path) })} · {count(status.files)} {t("files")} · {bytes(status.bytes)}{:else}{t("The scan is done. Finish your round or see the results.")}{/if}
         </span>
-        {#if scanning}<div class="meter grow"><span class="sweep"></span></div>{/if}
-        <button class:primary={!scanning} onclick={() => (playing = false)}>{scanning ? t("Stop playing") : t("See results")}</button>
+        {#if scanning}
+          <div class="meter grow"><span class="sweep"></span></div>
+          <button onclick={() => api.cancelScan()}>{t("Stop looking")}</button>
+        {:else}
+          <button class="primary" onclick={() => (playing = false)}>{t("See results")}</button>
+        {/if}
       </div>
-      <ScanGame autostart={byKey} />
-    {:else if scanning && status}
-      <div class="center">
-        <div class="sniffer"><Pig size={132} play="magnify" every={2500} /></div>
-        <p class="muted">{t("Looking through {path}", { path: place(status.path) })}</p>
-        <p class="counter num">{count(status.files)} <span>{t("files")}</span></p>
-        <p class="num muted">{bytes(status.bytes)} · {(status.elapsedMs / 1000).toFixed(1)} s</p>
-        <button class="primary" onclick={() => ((byKey = false), (playing = true))}>{t("Play a minigame while you wait")}</button>
-        <button onclick={() => api.cancelScan()}>{t("Stop looking")}</button>
-      </div>
+      <ScanGame bind:playing />
+    {:else if mode === "search" && view}
+      <SearchView {query} scanned={status?.path ?? ""} onopen={openAt} onmenu={showMenu} />
     {:else if (view || free) && mode !== "explore"}
       {#key scans}
         {#if mode === "clean"}
-          <CleanView onmenu={showMenu} bind:tab={cleanTab} ondeep={() => go("deep")} />
+          <CleanView onmenu={showMenu} apps={onlyApps} bind:tab={cleanTab} ondeep={() => go("deep")} />
         {:else if mode === "deep"}
           <DeepClean onclose={() => (mode = "home")} onmenu={showMenu} />
         {:else if mode === "grew"}
@@ -472,6 +484,7 @@
             {t(status.method === "mft" ? "Fast scan" : "Standard scan")} · {((status.elapsedMs ?? 0) / 1000).toFixed(1)} s
           </span>
         {/if}
+        <button disabled={scanning} title={status?.age ? t("Read {n} minutes ago", { n: count(status.age) }) : t("Read just now")} onclick={() => scan(status!.path, true)}>{t("Look again")}</button>
         <button onclick={() => (mode = "grew")}>{t("What grew")}</button>
         {#if by === "folder"}<button onclick={() => revealItemInDir(view!.fullPath)}>{t("Show in Explorer")}</button>{/if}
       </div>
@@ -507,6 +520,7 @@
                 <li>
                   <button
                     class="item"
+                    data-file={c.kind.type === "file" ? c.path : undefined}
                     onclick={() => openKind([i])}
                     oncontextmenu={(e) => {
                       e.preventDefault();
@@ -531,6 +545,7 @@
                 <li>
                   <button
                     class="item"
+                    data-file={c.kind.type === "file" ? p : undefined}
                     onclick={() => (c.hasChildren ? open([i]) : revealItemInDir(p))}
                     oncontextmenu={(e) => {
                       e.preventDefault();
@@ -596,6 +611,8 @@
 </div>
 
 {#if menu}<ContextMenu {...menu} onclose={() => (menu = null)} />{/if}
+<Preview />
+<News />
 <Freed />
 {#if settingsOpen}<SettingsDialog onclose={() => (settingsOpen = false)} />{/if}
 
@@ -620,6 +637,7 @@
     gap: 10px;
     font-size: 15px;
     letter-spacing: -0.01em;
+    white-space: nowrap;
   }
   .brand strong {
     font-weight: 600;
@@ -709,6 +727,34 @@
   .modes button[aria-current="page"] {
     background: var(--surface-3);
     color: var(--ink);
+  }
+  .mode > button {
+    white-space: nowrap;
+  }
+  .search {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 0 1 400px;
+    margin-right: auto;
+    margin-left: 12px;
+    padding: 0 12px;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+  }
+  .search:focus-within {
+    border-color: var(--accent);
+  }
+  .search input {
+    flex: 1;
+    min-width: 0;
+    padding: 10px 0;
+    border: 0;
+    background: none;
+    outline: none;
   }
   .mode {
     display: flex;
@@ -857,15 +903,6 @@
     font-size: 28px;
     font-weight: 500;
     letter-spacing: -0.03em;
-  }
-  .counter {
-    font-size: 40px;
-    font-weight: 500;
-    margin: 10px 0 2px !important;
-  }
-  .counter span {
-    font-size: 15px;
-    color: var(--muted);
   }
   .center button {
     margin-top: 16px;

@@ -1,7 +1,7 @@
 //! Sorting by an AI. Either a command-line AI the user already has (its own login, no key kept
 //! here) is asked directly, or the user carries the question to any chat and the answer back.
 
-use crate::{AppState, keep, prepare, profile};
+use crate::{AppState, keep, learn, prepare, profile};
 use serde::Serialize;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -14,6 +14,11 @@ use wsm_core::sort::Move;
 
 /// The files of the last question: an answer only holds their numbers.
 static ASKED: Mutex<Vec<Item>> = Mutex::new(vec![]);
+/// The last answer, to lay it out again with or without years.
+static ANSWER: Mutex<String> = Mutex::new(String::new());
+
+/// The error the page answers with a sign-in.
+const SIGN_IN: &str = "signin";
 
 const TOOLS: &[(&str, &str)] = &[("claude", "Claude Code"), ("codex", "Codex")];
 
@@ -69,7 +74,7 @@ fn peek(files: &[Item]) -> Vec<String> {
     while notes.len() < files.len() && Instant::now() < end {
         let rest: Vec<_> = files[notes.len()..].iter().map(|f| f.path.to_string_lossy()).collect();
         let Ok((out, ..)) = run_out(Command::new(&exe).arg("--peek"), &serde_json::to_string(&rest).unwrap_or_default(), Duration::from_secs(20)) else { break };
-        notes.extend(out.lines().take(rest.len()).map(String::from));
+        notes.extend(String::from_utf8_lossy(&out).lines().take(rest.len()).map(String::from));
         // It stopped early: the next file did it.
         if notes.len() < files.len() {
             notes.push(String::new());
@@ -88,25 +93,30 @@ pub fn ai_file(question: String, app: AppHandle) -> Result<String, String> {
     Ok(f.to_string_lossy().into())
 }
 
-/// Turns an answer into a plan, shown before anything moves.
+/// Turns an answer (None: the last one again) into a plan, shown before anything moves.
 #[tauri::command]
-pub async fn ai_answer(answer: String, app: AppHandle) -> Result<Vec<Move>, String> {
-    tauri::async_runtime::spawn_blocking(move || plan(&app, &answer)).await.map_err(|e| e.to_string())?
+pub async fn ai_answer(answer: Option<String>, years: bool, app: AppHandle) -> Result<Vec<Move>, String> {
+    tauri::async_runtime::spawn_blocking(move || plan(&app, answer, years)).await.map_err(|e| e.to_string())?
 }
 
-fn plan(app: &AppHandle, answer: &str) -> Result<Vec<Move>, String> {
-    let mut plan = ai::plan(&ASKED.lock().unwrap(), answer);
+fn plan(app: &AppHandle, answer: Option<String>, years: bool) -> Result<Vec<Move>, String> {
+    let mut last = ANSWER.lock().unwrap();
+    if let Some(a) = answer {
+        *last = a;
+    }
+    let mut plan = ai::plan(&ASKED.lock().unwrap(), &last, years);
     if plan.is_empty() {
         return Err("That answer has no folders with file numbers in it. Ask the AI again.".into());
     }
     prepare(app, &mut plan, false);
+    learn::apply(app, &mut plan);
     app.state::<AppState>().0.lock().unwrap().plan = plan.clone();
     Ok(plan)
 }
 
 /// Asks an installed AI. File names come from anywhere, so it runs without tools, in an empty folder.
 #[tauri::command]
-pub async fn ai_run(tool: String, question: String, app: AppHandle) -> Result<Vec<Move>, String> {
+pub async fn ai_run(tool: String, question: String, years: bool, app: AppHandle) -> Result<Vec<Move>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let name = TOOLS.iter().find(|t| t.0 == tool).ok_or("Unknown AI.")?.1;
         let exe = find(&tool).ok_or("That AI is not installed any more.")?;
@@ -117,8 +127,33 @@ pub async fn ai_run(tool: String, question: String, app: AppHandle) -> Result<Ve
             "claude" => cmd.args(["-p", "--safe-mode", "--strict-mcp-config", "--no-session-persistence", "--model", "sonnet", "--system-prompt", "You sort file names into folders.", "--tools", ""]),
             _ => cmd.args(["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-"]),
         };
-        let answer = ask(cmd.current_dir(dir), &question, Duration::from_secs(300)).map_err(|e| format!("{name}: {e}"))?;
-        plan(&app, &answer)
+        let answer = ask(cmd.current_dir(dir), &question, Duration::from_secs(300)).map_err(|e| if signed_out(&e) { SIGN_IN.into() } else { format!("{name}: {e}") })?;
+        plan(&app, Some(answer), years)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Whether an AI's error means that its login is missing or ran out.
+fn signed_out(error: &str) -> bool {
+    let e = error.to_lowercase();
+    ["authenticat", "oauth", "log in", "login", "logged in", "sign in", "signed in", "401", "unauthorized", "api key"].iter().any(|w| e.contains(w))
+}
+
+/// Opens the AI's own login, which shows its page in the browser, and waits until it is done. It gets a
+/// console window: when the browser cannot report back, the code it shows is pasted there.
+#[tauri::command]
+pub async fn ai_login(tool: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut cmd = Command::new(find(&tool).ok_or("That AI is not installed any more.")?);
+        cmd.args(if tool == "claude" { &["auth", "login"][..] } else { &["login"] });
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x10); // its own console
+        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        match wait(&mut child, Duration::from_secs(600))? {
+            Some(true) => Ok(()),
+            _ => Err("The sign-in was not finished.".into()),
+        }
     })
     .await
     .map_err(|e| e.to_string())?
@@ -127,7 +162,7 @@ pub async fn ai_run(tool: String, question: String, app: AppHandle) -> Result<Ve
 /// Runs `cmd` with `input` and returns what it printed; an error holds what went wrong in its own words.
 fn ask(cmd: &mut Command, input: &str, limit: Duration) -> Result<String, String> {
     let (out, err, ok) = run_out(cmd, input, limit)?;
-    let (out, err) = (out.trim().to_string(), err.trim().to_string());
+    let (out, err) = [out, err].map(|b| String::from_utf8_lossy(&b).trim().to_string()).into();
     match ok {
         Some(true) => return Ok(out),
         None => return Err("no answer after 5 minutes.".into()),
@@ -138,38 +173,50 @@ fn ask(cmd: &mut Command, input: &str, limit: Duration) -> Result<String, String
 }
 
 /// What `cmd` printed, its errors, and whether it ended well (None: stopped at the limit).
-fn run_out(cmd: &mut Command, input: &str, limit: Duration) -> Result<(String, String, Option<bool>), String> {
+pub fn run_out(cmd: &mut Command, input: &str, limit: Duration) -> Result<(Vec<u8>, Vec<u8>, Option<bool>), String> {
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(cmd, 0x0800_0000); // no console window
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     // Each pipe has its own thread: a full one would stop the others.
     let (mut stdin, input) = (child.stdin.take().unwrap(), input.to_string());
     std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-    fn drain(mut p: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
+    fn drain(mut p: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
         std::thread::spawn(move || {
             let mut b = vec![];
             let _ = p.read_to_end(&mut b);
-            String::from_utf8_lossy(&b).into_owned()
+            b
         })
     }
     let (out, err) = (drain(child.stdout.take().unwrap()), drain(child.stderr.take().unwrap()));
+    let ok = wait(&mut child, limit)?;
+    Ok((out.join().unwrap_or_default(), err.join().unwrap_or_default(), ok))
+}
+
+/// Whether the program ended well; None: stopped at the limit.
+fn wait(child: &mut std::process::Child, limit: Duration) -> Result<Option<bool>, String> {
     let end = Instant::now() + limit;
-    let ok = loop {
+    loop {
         match child.try_wait().map_err(|e| e.to_string())? {
-            Some(s) => break Some(s.success()),
+            Some(s) => return Ok(Some(s.success())),
             None if Instant::now() > end => {
                 let _ = child.kill();
-                break None;
+                return Ok(None);
             }
-            None => std::thread::sleep(Duration::from_millis(100)),
+            None => std::thread::sleep(Duration::from_millis(20)),
         }
-    };
-    Ok((out.join().unwrap_or_default(), err.join().unwrap_or_default(), ok))
+    }
 }
 
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_a_missing_login() {
+        assert!(signed_out("Failed to authenticate: OAuth session expired and could not be refreshed"));
+        assert!(signed_out("Invalid API key · Please run /login") && signed_out("unexpected status 401 Unauthorized"));
+        assert!(!signed_out("no answer after 5 minutes.") && !signed_out("You've hit your usage limit"));
+    }
 
     #[test]
     fn asks_a_program() {

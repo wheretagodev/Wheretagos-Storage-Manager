@@ -7,6 +7,7 @@
   import { feedPig } from "$lib/meal.svelte";
   import { t } from "$lib/prefs.svelte";
   import Icon from "$lib/Icon.svelte";
+  import Select from "$lib/Select.svelte";
   import StarLock from "$lib/StarLock.svelte";
   import { isKept, isLocked, spare } from "$lib/keep.svelte";
 
@@ -89,9 +90,7 @@
   {:else}
     <label class="inline">
       {t("Files bigger than")}
-      <select bind:value={minMb}>
-        {#each [1, 10, 100, 1000] as m}<option value={m}>{m >= 1000 ? "1 GB" : `${m} MB`}</option>{/each}
-      </select>
+      <Select bind:value={minMb} options={[1, 10, 100, 1000].map((m) => [m, m >= 1000 ? "1 GB" : `${m} MB`])} />
     </label>
     <span class="grow num">
       {#if st?.groups}{t("{n} sets · {size} wasted", { n: count(st.groups.length), size: bytes(waste) })}{/if}
@@ -118,6 +117,7 @@
             class="row"
             role="presentation"
             data-pick={isKept(f.path) ? undefined : f.path}
+            data-file={f.path}
             class:on={picked.has(f.path)}
             class:kept={isKept(f.path)}
             oncontextmenu={(e) => {

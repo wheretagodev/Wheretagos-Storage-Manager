@@ -140,9 +140,10 @@ pub fn dupes_cancel(state: State<AppState>) {
 
 // ---- Leftovers ----
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn leftovers(state: State<AppState>) -> Result<Vec<Leftover>, String> {
-    let list = data::leftovers(&*result(&state)?, now());
+    let mut list = data::leftovers(&*result(&state)?, now());
+    list.retain(|l| Path::new(&l.path).exists());
     state.0.lock().unwrap().allowed.extend(list.iter().map(|l| l.path.clone()));
     Ok(list)
 }
@@ -178,14 +179,14 @@ fn installs(root: &Node, out: &mut Vec<(u32, u64, u64)>) {
 
 /// Installed apps in the scan that could move, biggest first, with the balancer's picks
 /// for bringing the scanned drive down to `target` fill (0..1).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn movable(target: f64, app: AppHandle, state: State<AppState>) -> Result<Vec<Movable>, String> {
     let r = result(&state)?;
     let mut apps = vec![];
     installs(&r.root, &mut apps);
     let services = migrate::service_paths();
     let blocked = |i: u32| migrate::blocker(&r.owners[i as usize].name, Path::new(&r.owners[i as usize].root), &services);
-    apps.retain(|a| r.owners.get(a.0 as usize).is_some_and(|o| !o.root.is_empty() && o.source != Source::Store));
+    apps.retain(|a| r.owners.get(a.0 as usize).is_some_and(|o| !o.root.is_empty() && o.source != Source::Store && Path::new(&o.root).exists()));
     for a in apps.iter_mut() {
         a.2 = r.owners[a.0 as usize].last_used.unwrap_or(a.2);
     }

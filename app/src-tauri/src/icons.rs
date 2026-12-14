@@ -108,27 +108,8 @@ unsafe fn hicon_png(icon: windows_sys::Win32::UI::WindowsAndMessaging::HICON) ->
         if GetIconInfo(icon, &mut info) == 0 {
             return None;
         }
-        let read = |bmp: HBITMAP| -> Option<(usize, usize, Vec<u8>)> {
-            let mut bm: BITMAP = std::mem::zeroed();
-            if bmp.is_null() || GetObjectW(bmp, std::mem::size_of::<BITMAP>() as i32, &mut bm as *mut _ as _) == 0 {
-                return None;
-            }
-            let (w, h) = (bm.bmWidth as usize, bm.bmHeight as usize);
-            let mut bi: BITMAPINFO = std::mem::zeroed();
-            bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-            bi.bmiHeader.biWidth = w as i32;
-            bi.bmiHeader.biHeight = -(h as i32); // top-down rows
-            bi.bmiHeader.biPlanes = 1;
-            bi.bmiHeader.biBitCount = 32;
-            bi.bmiHeader.biCompression = BI_RGB;
-            let mut px = vec![0u8; w * h * 4];
-            let dc = CreateCompatibleDC(std::ptr::null_mut());
-            let lines = GetDIBits(dc, bmp, 0, h as u32, px.as_mut_ptr() as _, &mut bi, DIB_RGB_COLORS);
-            DeleteDC(dc);
-            (lines > 0).then_some((w, h, px))
-        };
-        let color = read(info.hbmColor);
-        let mask = read(info.hbmMask);
+        let color = pixels(info.hbmColor);
+        let mask = pixels(info.hbmMask);
         DeleteObject(info.hbmColor as _);
         DeleteObject(info.hbmMask as _);
         let (w, h, mut px) = color?;
@@ -140,16 +121,48 @@ unsafe fn hicon_png(icon: windows_sys::Win32::UI::WindowsAndMessaging::HICON) ->
                 }
             }
         }
-        for p in px.chunks_exact_mut(4) {
-            p.swap(0, 2); // BGRA -> RGBA
-        }
-        let mut out = vec![];
-        let mut enc = png::Encoder::new(&mut out, w as u32, h as u32);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        enc.write_header().ok()?.write_image_data(&px).ok()?;
-        Some(out)
+        encode(w, h, px)
     }
+}
+
+/// Width, height and BGRA pixels of a bitmap, top row first.
+#[cfg(windows)]
+pub unsafe fn pixels(bmp: windows_sys::Win32::Graphics::Gdi::HBITMAP) -> Option<(usize, usize, Vec<u8>)> {
+    use windows_sys::Win32::Graphics::Gdi::*;
+    // SAFETY: `bmp` is a live bitmap or null, and the buffer holds every row asked for.
+    unsafe {
+        let mut bm: BITMAP = std::mem::zeroed();
+        if bmp.is_null() || GetObjectW(bmp, std::mem::size_of::<BITMAP>() as i32, &mut bm as *mut _ as _) == 0 {
+            return None;
+        }
+        let (w, h) = (bm.bmWidth as usize, bm.bmHeight as usize);
+        let mut bi: BITMAPINFO = std::mem::zeroed();
+        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bi.bmiHeader.biWidth = w as i32;
+        bi.bmiHeader.biHeight = -(h as i32); // top-down rows
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+        let mut px = vec![0u8; w * h * 4];
+        let dc = CreateCompatibleDC(std::ptr::null_mut());
+        let lines = GetDIBits(dc, bmp, 0, h as u32, px.as_mut_ptr() as _, &mut bi, DIB_RGB_COLORS);
+        DeleteDC(dc);
+        (lines > 0).then_some((w, h, px))
+    }
+}
+
+/// BGRA pixels as a PNG.
+pub fn encode(w: usize, h: usize, mut px: Vec<u8>) -> Option<Vec<u8>> {
+    for p in px.chunks_exact_mut(4) {
+        p.swap(0, 2); // BGRA -> RGBA
+    }
+    let mut out = vec![];
+    let mut enc = png::Encoder::new(&mut out, w as u32, h as u32);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.set_compression(png::Compression::Fast);
+    enc.write_header().ok()?.write_image_data(&px).ok()?;
+    Some(out)
 }
 
 /// `%XX` escapes in a URL path segment back to text.

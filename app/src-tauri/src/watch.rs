@@ -160,8 +160,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// New files rest this long before they are sorted: a download can be opened first, and is surely finished.
-const REST: u64 = 600;
+/// New files rest this long before they are sorted: a download can be used first, and is surely finished.
+const REST: u64 = 86_400;
 
 /// One pass of the automatic sort: what came into Downloads since it was switched on.
 fn autosort(app: &AppHandle, tried: &mut HashSet<std::path::PathBuf>) {
@@ -192,6 +192,7 @@ fn autosort(app: &AppHandle, tried: &mut HashSet<std::path::PathBuf>) {
     let mut moves = wsm_core::sort::quick(&[scan], &crate::profile());
     moves.retain(|m| ready.contains(std::path::Path::new(&m.from)) && !back.contains(&m.from));
     crate::prepare(app, &mut moves, s.flat);
+    crate::learn::apply(app, &mut moves);
     moves.retain(|m| m.suggested);
     if moves.is_empty() {
         return;

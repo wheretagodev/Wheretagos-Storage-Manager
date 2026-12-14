@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type Suggestion } from "$lib/api";
+  import { untrack } from "svelte";
   import { slide } from "svelte/transition";
   import { bytes, count, ownerIcon, pathIcon, place, reason } from "$lib/format";
   import { dragPick, withKeys } from "$lib/dragpick";
@@ -7,10 +8,11 @@
   import CloudButton from "$lib/CloudButton.svelte";
   import { prefs, t } from "$lib/prefs.svelte";
   import Icon from "$lib/Icon.svelte";
+  import Select from "$lib/Select.svelte";
   import StarLock from "$lib/StarLock.svelte";
   import { isKept, isLocked, keptLast } from "$lib/keep.svelte";
 
-  let { onmenu }: { onmenu: (e: MouseEvent, path: string, isFolder: boolean) => void } = $props();
+  let { onmenu, only = "all" }: { onmenu: (e: MouseEvent, path: string, isFolder: boolean) => void; only?: "all" | "apps" } = $props();
 
   const GROUPS = [
     ["all", "All"],
@@ -34,7 +36,7 @@
   };
 
   let list = $state<Suggestion[]>([]);
-  let group = $state<(typeof GROUPS)[number][0]>("all");
+  let group = $state<(typeof GROUPS)[number][0]>(untrack(() => only));
   let picked = $state(new Set<string>());
   let confirming = $state(false);
   let busy = $state(false);
@@ -105,17 +107,13 @@
 <div class="chips" role="tablist">
   {#each GROUPS as [id, label]}
     {@const n = list.filter((s) => inGroup(s, id)).length}
-    {#if n > 0 || id === "all"}
+    {#if n > 0 || id === "all" || id === group}
       <button role="tab" aria-selected={group === id} onclick={() => (group = id)}>
         {t(label)} <span class="num muted">{n}</span>
       </button>
     {/if}
   {/each}
-  <select class="order" bind:value={order} aria-label={t("Order")}>
-    <option value="best">{t("Best first")}</option>
-    <option value="size">{t("Largest first")}</option>
-    <option value="old">{t("Longest unused first")}</option>
-  </select>
+  <span class="order"><Select bind:value={order} label={t("Order")} options={[["best", t("Best first")], ["size", t("Largest first")], ["old", t("Longest unused first")]]} /></span>
   <span class="num muted">{t(prefs.unusedOnly ? "{size} could be freed" : "{size} in total", { size: bytes(total) })}</span>
 </div>
 
@@ -143,6 +141,7 @@
         class:on={picked.has(s.path)}
         class:kept={isKept(s.path)}
         data-pick={isApp(s) || isKept(s.path) ? undefined : s.path}
+        data-file={s.isDir ? undefined : s.path}
         role="presentation"
         oncontextmenu={(e) => {
           e.preventDefault();

@@ -4,13 +4,14 @@
 
 <script lang="ts">
   import { prefs, savePrefs, t } from "$lib/prefs.svelte";
+  import Select from "$lib/Select.svelte";
   import SuggestedView from "$lib/SuggestedView.svelte";
   import SuggestionsView from "$lib/SuggestionsView.svelte";
   import JunkView from "$lib/JunkView.svelte";
   import DupesView from "$lib/DupesView.svelte";
   import LeftoversView from "$lib/LeftoversView.svelte";
 
-  let { onmenu, ondeep, tab = $bindable("best") }: { onmenu: (e: MouseEvent, path: string, isFolder: boolean) => void; ondeep: () => void; tab?: CleanTab } = $props();
+  let { onmenu, ondeep, apps = false, tab = $bindable("best") }: { onmenu: (e: MouseEvent, path: string, isFolder: boolean) => void; ondeep: () => void; /** Unused opens with apps and games only. */ apps?: boolean; tab?: CleanTab } = $props();
 
   const TABS: [CleanTab, string][] = [
     ["best", "Suggested"],
@@ -39,9 +40,7 @@
       <label class="stale">
         <input type="checkbox" bind:checked={prefs.unusedOnly} onchange={savePrefs} />
         {t("Only unused for")}
-        <select bind:value={prefs.staleMonths} disabled={!prefs.unusedOnly} onchange={savePrefs}>
-          {#each [3, 6, 12, 24] as m}<option value={m}>{t("{n} months", { n: m })}</option>{/each}
-        </select>
+        <Select bind:value={prefs.staleMonths} options={[3, 6, 12, 24].map((m) => [m, t("{n} months", { n: m })])} onchange={() => ((prefs.unusedOnly = true), savePrefs())} />
       </label>
     {:else if tab === "best"}
       <button onclick={ondeep}>{t("Guide me")}</button>
@@ -55,7 +54,7 @@
   {#if tab === "best"}
     <SuggestedView {onmenu} />
   {:else if tab === "suggest"}
-    <SuggestionsView {onmenu} />
+    <SuggestionsView {onmenu} only={apps ? "apps" : "all"} />
   {:else if tab === "junk"}
     <JunkView />
   {:else if tab === "dupes"}

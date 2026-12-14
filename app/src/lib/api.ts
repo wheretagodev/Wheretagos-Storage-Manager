@@ -32,6 +32,8 @@ export interface Status {
   skipped: number;
   elapsedMs: number;
   hasResult: boolean;
+  /** Minutes since the result shown was read. */
+  age: number;
   method: "mft" | "walk" | null;
   admin: boolean;
   fallback: string | null;
@@ -56,6 +58,18 @@ export interface KindRow {
   size: number;
   count: number;
   items: { name: string; path: string; at: number[]; size: number; files: number; modified: number; kind: Kind; owner: Owner | null }[];
+}
+
+/** What a search found: how many, and the best of them. */
+export interface Found {
+  count: number;
+  items: KindRow["items"];
+}
+
+/** Where files like a corrected one go. */
+export interface Lesson {
+  what: { by: "name"; start: string } | { by: "site"; site: string; ext: string };
+  to: string;
 }
 
 export interface Keep {
@@ -264,7 +278,9 @@ export interface Settings {
 
 export const api = {
   drives: () => invoke<Drive[]>("list_drives"),
-  startScan: (path: string) => invoke<void>("start_scan", { path }),
+  /** `fresh`: read the disk again even when this drive was read before. */
+  startScan: (path: string, fresh = false) => invoke<void>("start_scan", { path, fresh }),
+  gameKeys: () => invoke<string[]>("game_keys"),
   cancelScan: () => invoke<void>("cancel_scan"),
   status: () => invoke<Status>("scan_status"),
   view: (path: number[]) => invoke<View>("view", { path }),
@@ -285,8 +301,16 @@ export const api = {
   grown: (since: number | null) => invoke<Growth>("grown", { since }),
   aiReady: (language: string, deep: boolean) => invoke<AiReady>("ai_ready", { language, deep }),
   aiFile: (question: string) => invoke<string>("ai_file", { question }),
-  aiRun: (tool: string, question: string) => invoke<Move[]>("ai_run", { tool, question }),
-  aiAnswer: (answer: string) => invoke<Move[]>("ai_answer", { answer }),
+  /** Fails with "signin" when the AI's login is missing or ran out. */
+  aiRun: (tool: string, question: string, years: boolean) => invoke<Move[]>("ai_run", { tool, question, years }),
+  /** Opens the AI's login in the browser and waits for it. */
+  aiLogin: (tool: string) => invoke<void>("ai_login", { tool }),
+  /** `answer` null: the last one again. */
+  aiAnswer: (answer: string | null, years: boolean) => invoke<Move[]>("ai_answer", { answer, years }),
+  find: (query: string) => invoke<Found>("find_files", { query }),
+  lessons: () => invoke<Lesson[]>("lessons"),
+  lessonForget: (lesson: Lesson) => invoke<void>("lesson_forget", { lesson }),
+  lessonTeach: (path: string, folder: string) => invoke<void>("lesson_teach", { path, folder }),
   byKind: () => invoke<KindRow[]>("by_kind"),
   keep: () => invoke<Keep>("keep_get"),
   setKeep: (keep: Keep) => invoke<void>("keep_set", { keep }),

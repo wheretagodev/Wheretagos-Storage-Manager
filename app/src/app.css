@@ -331,14 +331,6 @@ input[type="checkbox"] {
   accent-color: var(--accent);
   flex: none;
 }
-select {
-  font: 500 13px/1 var(--sans);
-  color: var(--ink);
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  padding: 7px 8px;
-}
 /* Starred and locked things: still there, out of the way. */
 .row.kept {
   opacity: 0.6;

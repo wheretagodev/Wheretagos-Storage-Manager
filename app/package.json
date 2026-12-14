@@ -1,6 +1,6 @@
 {
   "name": "wheretago-storage-manager",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Wheretago's Storage Manager",
   "type": "module",
   "scripts": {

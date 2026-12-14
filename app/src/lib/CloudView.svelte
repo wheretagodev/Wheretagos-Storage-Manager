@@ -211,6 +211,7 @@
           class:on={picked.has(i.path)}
           class:kept={isKept(i.path)}
           data-pick={isKept(i.path) ? undefined : i.path}
+          data-file={i.isDir || i.cloudOnly ? undefined : i.path}
           oncontextmenu={(e) => {
             e.preventDefault();
             onmenu(e, i.path, i.isDir);

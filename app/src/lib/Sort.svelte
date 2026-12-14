@@ -10,14 +10,15 @@
   import { wentTo } from "$lib/runs";
   import CloudButton from "$lib/CloudButton.svelte";
   import Icon from "$lib/Icon.svelte";
-  import { t } from "$lib/prefs.svelte";
+  import { prefs, savePrefs, t } from "$lib/prefs.svelte";
+  import type { MenuItem } from "$lib/ContextMenu.svelte";
 
   import StarLock from "$lib/StarLock.svelte";
   import { isKept, isLocked, keep, keptLast, toggle } from "$lib/keep.svelte";
   import Pig from "$lib/Pig.svelte";
 
   /** `cloud`: sorts inside that cloud folder instead of the drives. `start`: a kind to open with. */
-  let { onmenu, cloud = null, start = "" }: { onmenu: (e: MouseEvent, path: string, isFolder: boolean) => void; cloud?: string | null; start?: string } = $props();
+  let { onmenu, cloud = null, start = "" }: { onmenu: (e: MouseEvent, path: string, isFolder: boolean, extra?: MenuItem[]) => void; cloud?: string | null; start?: string } = $props();
 
   let presets = $state<Preset[]>([]);
   let preset = $state<Preset | null>(null);
@@ -66,6 +67,32 @@
   let last = $state<Run | null>(null);
   const ticked = (l: Move[]) => new Set(l.flatMap((m, i) => ((everything || m.suggested) && !isKept(m.from) ? [i] : [])));
 
+  /** The AI's last answer again, with or without a folder per year. */
+  async function relay(years: boolean) {
+    prefs.aiYears = years;
+    savePrefs();
+    try {
+      plan = await api.aiAnswer(null, years);
+      picked = ticked(plan);
+      open = new Set();
+    } catch (e) {
+      message = t(String(e));
+    }
+  }
+
+  async function teach(path: string) {
+    const f = await api.pickFolder().catch(() => null);
+    if (!f) return;
+    try {
+      await api.lessonTeach(path, f);
+      if (ai) await relay(prefs.aiYears);
+      else await choose(preset!);
+      message = t("Learned. Files like it go to {place}.", { place: place(f) });
+    } catch (e) {
+      message = t(String(e));
+    }
+  }
+
   async function addFolder() {
     const f = await api.pickFolder().catch(() => null);
     if (f && !keep.locked.includes(f)) await toggle("locked", f);
@@ -113,8 +140,10 @@
   const EXT: Record<string, string> = { pdfs: "pdf", documents: "docx", photos: "jpg", screenshots: "png", videos: "mp4", installers: "msi", archives: "zip", music: "mp3", names: "txt" };
   const dir = (p: string) => p.slice(0, p.lastIndexOf("\\"));
   const file = (p: string) => p.slice(p.lastIndexOf("\\") + 1);
+  /** A year alone says little: "School work › 2025". */
+  const title = (d: string) => (/^\d{4}$/.test(file(d)) ? `${file(dir(d))} › ${file(d)}` : file(d) || d);
   /** Other drives with files in this plan: those are not copied across. */
-  const elsewhere = $derived(preset && !preset.chosen && !cloud ? [...new Set(plan.map((m) => m.to.slice(0, 2).toUpperCase()))].filter((d) => d !== root.folder.slice(0, 2).toUpperCase()) : []);
+  const elsewhere = $derived(preset && !preset.chosen && !cloud ? [...new Set(plan.map((m) => m.from.slice(0, 2).toUpperCase()))].filter((d) => d !== root.folder.slice(0, 2).toUpperCase()) : []);
   const pickedSize = $derived(plan.reduce((n, m, i) => (picked.has(i) ? n + m.size : n), 0));
 
   interface Group {
@@ -230,6 +259,12 @@
       </span>
       {#if byName}
         <button disabled={!plan.length} onclick={() => (picked = new Set())}>{t("Pick none")}</button>
+        {#if ai}
+          <div class="seg" role="radiogroup" aria-label={t("Where to")}>
+            <button role="radio" aria-checked={!prefs.aiYears} onclick={() => relay(false)}>{t("By topic")}</button>
+            <button role="radio" aria-checked={prefs.aiYears} onclick={() => relay(true)}>{t("Topic and year")}</button>
+          </div>
+        {/if}
       {:else}
         <div class="seg" role="radiogroup" aria-label={t("Which files")}>
           <button role="radio" aria-checked={!everything} title={t("The ones that piled up in Downloads, Desktop or Documents.")} onclick={() => ((everything = false), (picked = ticked(plan)))}>{t("Only loose")}</button>
@@ -277,7 +312,7 @@
             />
             <Icon src={pathIcon(g.dir, true)} size={22} />
             <span class="name">
-              {file(g.dir) || g.dir}
+              {title(g.dir)}
               <small title={g.dir}>{byName ? t("goes to {place}", { place: place(g.dir) }) : place(g.dir)}</small>
             </span>
             {#if g.loose}<span class="badge high">{t("loose")}</span>{/if}
@@ -296,10 +331,11 @@
                   class:on={picked.has(i)}
                   class:kept={isKept(m.from)}
                   data-pick={isKept(m.from) ? undefined : "f:" + i}
+                  data-file={m.from}
                   role="presentation"
                   oncontextmenu={(e) => {
                     e.preventDefault();
-                    onmenu(e, m.from, false);
+                    onmenu(e, m.from, false, cloud || preset?.id === "names" ? [] : [{ label: t("Always put files like this in…"), run: () => teach(m.from) }]);
                   }}
                 >
                   <input type="checkbox" checked={picked.has(i)} disabled={isLocked(m.from)} onchange={(e) => pick(["f:" + i], e.currentTarget.checked)} aria-label={t("Pick {name}", { name: file(m.from) })} />
